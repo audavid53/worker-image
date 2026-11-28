@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRICES } from "@/lib/server/credits";
 import { aiRoute } from "@/lib/server/http";
 import { features } from "@/lib/server/env";
 import { structured } from "@/lib/ai/openai";
@@ -26,5 +27,5 @@ export const POST = aiRoute(
     });
     return { offline: false, data: { score: Math.round(ai.score * 10) / 10, notes: ai.notes, objects: mapObjects(ai.objects, env.objects) } };
   },
-  { cost: 3 },
+  { credits: PRICES.vision, reason: "vision" },
 );

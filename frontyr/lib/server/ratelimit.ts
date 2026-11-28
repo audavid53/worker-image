@@ -4,8 +4,8 @@ import { Redis } from "@upstash/redis";
 import { env, features } from "./env";
 import { HttpError } from "./errors";
 
-// Two limits per user: a burst limit (protects the API from loops/abuse) and a daily AI budget
-// (protects your OpenAI bill). Upstash Redis makes them global across serverless instances;
+// Two limits per user: a burst limit (protects the API from loops/abuse) and a daily request cap
+// (a safety net on top of credits). Upstash Redis makes them global across serverless instances;
 // without it we fall back to per-instance memory, which is fine for local dev only.
 
 let burst: Ratelimit | null = null;

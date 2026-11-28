@@ -1,212 +1,525 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Check, Clapperboard, Copy, Download, FileVideo, Link2, Mic, Upload, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowsClockwise,
+  CaretLeft,
+  Check,
+  CircleNotch,
+  Coins,
+  Copy,
+  DownloadSimple,
+  Export,
+  FilmStrip,
+  FilmSlate,
+  Link as LinkIcon,
+  MagicWand,
+  MusicNotes,
+  Pause,
+  Play,
+  Record,
+  SkipBack,
+  SpeakerHigh,
+  TextAa,
+  Trash,
+  UploadSimple,
+  VideoCamera,
+  X,
+  Image as ImageIcon,
+} from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { Badge, Chip, Segmented } from "@/components/ui/chip";
-import { Input } from "@/components/ui/input";
-import { Sheet } from "@/components/ui/sheet";
+import { Chip, Segmented } from "@/components/ui/chip";
+import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { uploadFile } from "@/lib/api";
+import { api, uploadFile } from "@/lib/api";
 import { CAMERA_PRESETS } from "@/lib/camera";
 import { buildSegments, collectSegment, compilePrompt, shotsInRange } from "@/lib/render";
+import { aspectRatio } from "@/lib/scene-state";
 import { useProjects } from "@/lib/store";
-import { VIDEO_MODELS, type Project, type RenderSegment } from "@/lib/types";
-import { formatTime } from "@/lib/utils";
+import { useEditor } from "@/lib/editor-store";
+import { useCredits } from "@/lib/use-credits";
+import { GEN_MODELS, VIDEO_MODELS, type GenModel, type MusicClip, type Project, type RenderSegment, type TextOverlay, type VideoJob } from "@/lib/types";
+import { cn, formatTime, uid } from "@/lib/utils";
+import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
+import { Lanes, type LaneItem } from "../render/lanes";
+import { SequencePlayer } from "../render/sequence-player";
+import { recordPreview } from "../render/recorder";
 
-export function RenderPhase({ project }: { project: Project }) {
+type Sel = { kind: "seg" | "text" | "music"; id: string } | null;
+type PanelId = "generate" | "prompt" | "chunk" | "style" | "text" | "volume" | "export" | null;
+
+const TEXT_COLORS = ["#ffffff", "#facc15", "#7ab82b", "#3ba7f5", "#f25ca2", "#ff7a59", "#16210c"];
+
+function dataUrlToFile(url: string, name: string): File {
+  const [head, b64] = url.split(",");
+  const mime = head.match(/data:([^;]+)/)?.[1] ?? "image/jpeg";
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new File([bytes], name, { type: mime });
+}
+
+function useRenderPlayback(duration: number) {
+  const playing = useEditor((s) => s.playing);
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const st = useEditor.getState();
+      const t = st.t + (now - last) / 1000;
+      last = now;
+      if (t >= duration) {
+        st.setT(duration);
+        st.setPlaying(false);
+        return;
+      }
+      st.setT(t);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, duration]);
+}
+
+export function RenderEditor({ project, onClose }: { project: Project; onClose: () => void }) {
   const update = useProjects((s) => s.update);
-  const [open, setOpen] = useState<RenderSegment | null>(null);
+  const credits = useCredits();
+  const t = useEditor((s) => s.t);
+  const setT = useEditor((s) => s.setT);
+  const playing = useEditor((s) => s.playing);
+  const setPlaying = useEditor((s) => s.setPlaying);
+  const player = useRef<HTMLDivElement>(null);
+  const musicInput = useRef<HTMLInputElement>(null);
+  const videoInput = useRef<HTMLInputElement>(null);
+  const [sel, setSel] = useState<Sel>(null);
+  const [panel, setPanel] = useState<PanelId>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [exportUrl, setExportUrl] = useState<{ url: string; name: string } | null>(null);
   const { chunk, model } = project.render;
-  const segments = useMemo(() => buildSegments(project, chunk, project.render.segments), [project, chunk]);
-  const duration = Math.max(0.01, ...segments.map((s) => s.end));
-  const done = segments.filter((s) => s.videoUrl).length;
+  const genModel: GenModel = project.render.genModel ?? "seedance";
 
-  const saveSegment = (seg: RenderSegment, patch: Partial<RenderSegment>) =>
+  const segments = useMemo(() => buildSegments(project, chunk, project.render.segments), [project, chunk]);
+  const duration = Math.max(1, ...segments.map((s) => s.end));
+  const texts = project.render.texts ?? [];
+  const music = project.render.music ?? [];
+  useRenderPlayback(duration);
+
+  useEffect(() => {
+    useEditor.getState().select(null);
+    useEditor.getState().setT(0);
+    useEditor.getState().setPxPerSec(22);
+  }, [project.id]);
+
+  const seg = sel?.kind === "seg" ? segments.find((s) => s.id === sel.id) : undefined;
+  const text = sel?.kind === "text" ? texts.find((x) => x.id === sel.id) : undefined;
+  const track = sel?.kind === "music" ? music.find((x) => x.id === sel.id) : undefined;
+
+  const saveSegment = (id: string, patch: Partial<RenderSegment>) =>
     update(project.id, (d) => {
       const all = buildSegments(d, d.render.chunk, d.render.segments);
-      d.render.segments = all.map((s) => (s.id === seg.id ? { ...s, ...patch } : s));
+      d.render.segments = all.map((s) => (s.id === id ? { ...s, ...patch } : s));
     });
+  const patchText = (id: string, fn: (x: TextOverlay) => void) => update(project.id, (d) => fn((d.render.texts ??= []).find((x) => x.id === id)!));
+  const patchMusic = (id: string, fn: (x: MusicClip) => void) => update(project.id, (d) => fn((d.render.music ??= []).find((x) => x.id === id)!));
 
-  const exportJson = () => {
-    const payload = {
-      app: "frontyr.ai",
-      exportedAt: new Date().toISOString(),
-      project: { id: project.id, title: project.title, aspect: project.aspect, style: project.style, characters: project.characters, environments: project.environments },
-      model,
-      segments: segments.map((s) => ({ ...s, data: collectSegment(project, s), prompt: compilePrompt(project, s, model) })),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${project.title.replace(/\W+/g, "-").toLowerCase()}-render-plan.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+  /* ── Poll running video jobs ── */
+  const running = segments.filter((s) => s.job && (s.job.status === "queued" || s.job.status === "running"));
+  const runningKey = running.map((s) => s.job!.id).join(",");
+  useEffect(() => {
+    if (!runningKey) return;
+    const iv = setInterval(async () => {
+      for (const s of running) {
+        try {
+          const r = await api<{ job: { status: VideoJob["status"]; videoUrl: string | null; error: string | null } }>(`/api/video/jobs/${s.job!.id}`);
+          if (r.job.status !== s.job!.status || r.job.videoUrl) {
+            saveSegment(s.id, { job: { ...s.job!, status: r.job.status, error: r.job.error ?? undefined }, ...(r.job.videoUrl ? { videoUrl: r.job.videoUrl } : {}) });
+            if (r.job.status === "succeeded") toast("A sequence finished rendering", "success");
+            if (r.job.status === "failed") toast(`Render failed — credits refunded. ${r.job.error ?? ""}`, "error");
+          }
+        } catch {
+          /* keep polling */
+        }
+      }
+    }, 6000);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runningKey]);
+
+  /* ── Actions ── */
+  const capturePreviz = async (s: RenderSegment) => {
+    if (!player.current) return;
+    setBusy(`previz:${s.id}`);
+    setProgress(0);
+    try {
+      const { blob, firstFrame, mime } = await recordPreview({ container: player.current, from: s.start, to: s.end, width: 720, aspect: aspectRatio(project), forcePreviz: true, onProgress: setProgress });
+      const vid = await uploadFile(new File([blob], `previz-${s.id}.${mime.includes("mp4") ? "mp4" : "webm"}`, { type: mime }), "video");
+      const img = await uploadFile(dataUrlToFile(firstFrame, `frame-${s.id}.jpg`), "image");
+      saveSegment(s.id, { previzUrl: vid.url, frameUrl: img.url });
+      toast(vid.local ? "Previz captured on this device. Add R2 storage so the video model can use it." : "Previz captured and attached.", "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Capture failed", "error");
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const copyAll = () =>
-    navigator.clipboard
-      .writeText(segments.map((s, i) => `### Segment ${i + 1} (${formatTime(s.start)}–${formatTime(s.end)})\n${compilePrompt(project, s, model)}`).join("\n\n"))
-      .then(() => toast("All prompts copied", "success"));
+  const references = (s: RenderSegment) => {
+    const data = collectSegment(project, s);
+    const names = new Set(data.characters.map((c) => c.name));
+    const chars = project.characters.filter((c) => names.has(c.name)).map((c) => ({ label: c.name, url: c.imageUrl ?? c.refUrl }));
+    const env = project.environments.find((e) => e.name === data.environment?.name);
+    return [...chars, { label: env?.name ?? "Set", url: env?.imageUrl ?? env?.refUrl }, { label: "Style", url: project.style.imageUrl ?? project.style.refUrl }].filter((r): r is { label: string; url: string } => !!r.url);
+  };
+
+  const generate = async (s: RenderSegment) => {
+    setBusy(`gen:${s.id}`);
+    try {
+      const refs = references(s).map((r) => r.url).filter((u) => u.startsWith("https://") || u.startsWith("data:image/"));
+      const r = await api<{ job: VideoJob }>("/api/video/generate", {
+        projectId: project.id,
+        segmentId: s.id,
+        model: genModel,
+        duration: chunk,
+        aspect: project.aspect,
+        prompt: compilePrompt(project, s, genModel),
+        startFrameUrl: s.frameUrl && (s.frameUrl.startsWith("https://") || s.frameUrl.startsWith("data:image/")) ? s.frameUrl : undefined,
+        previzUrl: s.previzUrl?.startsWith("https://") ? s.previzUrl : undefined,
+        referenceImageUrls: refs.slice(0, 6),
+      });
+      saveSegment(s.id, { job: r.job });
+      setPanel(null);
+      toast(`Rendering with ${GEN_MODELS.find((m) => m.id === genModel)?.label} — ${r.job.credits} credits.`, "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Generation failed", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const addText = () => {
+    const id = uid("tx");
+    update(project.id, (d) => (d.render.texts ??= []).push({ id, start: t, end: Math.min(duration, t + 3), text: "Your title", position: "center", style: "title", color: "#ffffff" }));
+    setSel({ kind: "text", id });
+    setPanel("text");
+  };
+
+  const addMusic = async (file: File) => {
+    try {
+      const { url, local } = await uploadFile(file, "audio");
+      const id = uid("mu");
+      update(project.id, (d) => (d.render.music ??= []).push({ id, start: 0, end: duration, name: file.name.replace(/\.[^.]+$/, ""), url, volume: 0.6 }));
+      setSel({ kind: "music", id });
+      if (local && file.size >= 4 * 1024 * 1024) toast("Large music files stay on this device until R2 storage is set up.");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Upload failed", "error");
+    }
+  };
+
+  const replaceVideo = async (file: File) => {
+    if (!seg) return;
+    try {
+      const r = await uploadFile(file, "video");
+      saveSegment(seg.id, { videoUrl: r.url });
+      toast("Sequence replaced", "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Upload failed", "error");
+    }
+  };
+
+  const doExport = async () => {
+    if (!player.current) return;
+    setBusy("export");
+    setProgress(0);
+    setSel(null);
+    try {
+      const { blob, mime } = await recordPreview({ container: player.current, from: 0, to: duration, width: 1080, aspect: aspectRatio(project), texts, audio: true, onProgress: setProgress });
+      const name = `${project.title.replace(/\W+/g, "-").toLowerCase()}.${mime.includes("mp4") ? "mp4" : "webm"}`;
+      setExportUrl({ url: URL.createObjectURL(blob), name });
+      setPanel("export");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Export failed", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const exportPlan = () => {
+    const payload = { app: "frontyr.ai", exportedAt: new Date().toISOString(), project: { id: project.id, title: project.title, aspect: project.aspect, style: project.style, characters: project.characters, environments: project.environments }, texts, music, segments: segments.map((s) => ({ ...s, data: collectSegment(project, s), prompt: compilePrompt(project, s, model) })) };
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+    a.download = `${project.title.replace(/\W+/g, "-").toLowerCase()}-render-plan.json`;
+    a.click();
+  };
+
+  const toggle = (p: PanelId) => setPanel((cur) => (cur === p ? null : p));
+
+  /* ── Lanes ── */
+  const items: LaneItem[] = [
+    ...segments.map((s, i) => {
+      const beat = project.timeline.beats.find((b) => b.id === s.beatId);
+      const st = s.job?.status;
+      return {
+        id: s.id,
+        lane: "video",
+        start: s.start,
+        end: s.end,
+        label: s.videoUrl ? `#${i + 1} ${beat?.title ?? ""}` : `#${i + 1} ${beat?.title ?? ""} · previz`,
+        color: s.videoUrl ? "#16b8a6" : (beat?.color ?? "#7ab82b"),
+        striped: !s.videoUrl,
+        thumb: s.frameUrl,
+        badge: st === "queued" || st === "running" ? <CircleNotch weight="bold" className="size-3.5 shrink-0 animate-spin" /> : s.videoUrl ? <Check weight="bold" className="size-3.5 shrink-0" /> : null,
+      };
+    }),
+    ...texts.map((x) => ({ id: x.id, lane: "text", start: x.start, end: x.end, label: x.text, color: "#f25ca2", editable: true })),
+    ...music.map((m) => ({ id: m.id, lane: "music", start: m.start, end: m.end, label: m.name, color: "#8b6cf6", editable: true })),
+  ];
+  const lanes = [
+    { id: "video", label: "Video", icon: FilmStrip, color: "#16b8a6", height: 54 },
+    { id: "text", label: "Text", icon: TextAa, color: "#f25ca2", onAdd: addText },
+    { id: "music", label: "Music", icon: MusicNotes, color: "#8b6cf6", onAdd: () => musicInput.current?.click() },
+  ];
+
+  /* ── Tools ── */
+  let tools: Tool[];
+  if (seg) {
+    tools = [
+      { id: "gen", label: "Generate", icon: MagicWand, color: "#16b8a6", active: panel === "generate", onClick: () => toggle("generate") },
+      { id: "prompt", label: "Prompt", icon: FilmSlate, color: "#3ba7f5", active: panel === "prompt", onClick: () => toggle("prompt") },
+      { id: "previz", label: "Capture previz", icon: Record, color: "#ff7a59", disabled: !!busy, onClick: () => capturePreviz(seg) },
+      { id: "replace", label: "Replace", icon: UploadSimple, color: "#8b6cf6", onClick: () => videoInput.current?.click() },
+      ...(seg.videoUrl ? [{ id: "rm", label: "Back to previz", icon: Trash, danger: true, onClick: () => saveSegment(seg.id, { videoUrl: undefined }) } as Tool] : []),
+    ];
+  } else if (text) {
+    tools = [
+      { id: "edit", label: "Edit text", icon: TextAa, color: "#f25ca2", active: panel === "text", onClick: () => toggle("text") },
+      { id: "dup", label: "Duplicate", icon: Copy, color: "#64748b", onClick: () => update(project.id, (d) => (d.render.texts ??= []).push({ ...text, id: uid("tx"), start: text.end, end: text.end + (text.end - text.start) })) },
+      { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => (update(project.id, (d) => void (d.render.texts = (d.render.texts ?? []).filter((x) => x.id !== text.id))), setSel(null), setPanel(null)) },
+    ];
+  } else if (track) {
+    tools = [
+      { id: "vol", label: "Volume", icon: SpeakerHigh, color: "#8b6cf6", active: panel === "volume", onClick: () => toggle("volume") },
+      { id: "rep", label: "Replace", icon: ArrowsClockwise, color: "#3ba7f5", onClick: () => (update(project.id, (d) => void (d.render.music = (d.render.music ?? []).filter((x) => x.id !== track.id))), musicInput.current?.click()) },
+      { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => (update(project.id, (d) => void (d.render.music = (d.render.music ?? []).filter((x) => x.id !== track.id))), setSel(null), setPanel(null)) },
+    ];
+  } else {
+    tools = [
+      { id: "chunk", label: `≤ ${chunk}s cuts`, icon: FilmStrip, color: "#16b8a6", active: panel === "chunk", onClick: () => toggle("chunk") },
+      { id: "music", label: "Music", icon: MusicNotes, color: "#8b6cf6", onClick: () => musicInput.current?.click() },
+      { id: "text", label: "Text", icon: TextAa, color: "#f25ca2", onClick: addText },
+      { id: "style", label: "Prompt style", icon: VideoCamera, color: "#3ba7f5", active: panel === "style", onClick: () => toggle("style") },
+      { id: "export", label: "Export", icon: Export, color: "#ff7a59", disabled: !!busy, onClick: doExport },
+    ];
+  }
+
+  const cost = (credits.prices?.videoPerSecond[genModel] ?? (genModel === "seedance" ? 4 : 5)) * chunk;
+  const panelTitle: Record<string, string> = { generate: "Generate this sequence", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Text overlay", volume: "Music volume", export: "Export ready" };
 
   return (
-    <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6">
-      <div className="rounded-[24px] bg-white p-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <p className="text-[15px] font-extrabold">Render plan</p>
-          <Badge color="#16b8a6">
-            {done}/{segments.length} rendered
-          </Badge>
+    <div className="flex h-dvh flex-col bg-background">
+      <input ref={musicInput} type="file" accept="audio/*" className="hidden" onChange={(e) => e.target.files?.[0] && addMusic(e.target.files[0])} />
+      <input ref={videoInput} type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => e.target.files?.[0] && replaceVideo(e.target.files[0])} />
+
+      <header className="flex items-center gap-2 px-3 pb-2 pt-[max(env(safe-area-inset-top),10px)]">
+        <button onClick={onClose} aria-label="Close render editor" className="grid size-10 place-items-center rounded-full bg-white shadow-sm active:scale-90">
+          <X weight="bold" className="size-5" />
+        </button>
+        <div className="min-w-0 flex-1 text-center">
+          <p className="truncate text-[15px] font-extrabold leading-tight">Render</p>
+          <p className="text-[10.5px] font-bold text-muted-foreground">
+            {segments.filter((s) => s.videoUrl).length}/{segments.length} sequences generated
+          </p>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">Cut on shot boundaries into chunks your video model can take. Each chunk carries its cast, set, actions, lines, sound and camera — as text.</p>
-        <div className="mt-3 space-y-2">
-          <Segmented value={String(chunk) as "10" | "15" | "30"} onChange={(v) => update(project.id, (d) => void (d.render.chunk = Number(v) as 10 | 15 | 30))} options={["10", "15", "30"].map((v) => ({ value: v as "10" | "15" | "30", label: `≤ ${v}s` }))} />
-          <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
-            {VIDEO_MODELS.map((m) => (
-              <Chip key={m.id} active={model === m.id} color="#16b8a6" onClick={() => update(project.id, (d) => void (d.render.model = m.id))}>
-                {m.label}
-              </Chip>
-            ))}
+        <span className="flex h-10 items-center gap-1.5 rounded-full bg-[#16210c] px-3 text-sm font-extrabold text-white">
+          <Coins weight="fill" className="size-4 text-amber-300" /> {credits.balance ?? "—"}
+        </span>
+      </header>
+
+      <div className="relative mx-2 h-[50dvh] shrink-0 overflow-hidden rounded-[26px] bg-[#1b2413]">
+        <SequencePlayer ref={player} project={project} segments={segments} forcePreviz={busy?.startsWith("previz:")} />
+        {busy === "export" || busy?.startsWith("previz:") ? (
+          <div className="absolute inset-x-6 top-4 rounded-full bg-black/60 p-1.5 backdrop-blur">
+            <div className="h-2 rounded-full bg-brand-gradient transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
+            <p className="pt-1 text-center text-[10.5px] font-extrabold text-white">{busy === "export" ? "Exporting in real time…" : "Capturing previz…"}</p>
           </div>
-        </div>
-        {/* overview strip */}
-        <div className="mt-3 flex h-7 gap-0.5 overflow-hidden rounded-xl">
-          {segments.map((s) => {
-            const beat = project.timeline.beats.find((b) => b.id === s.beatId);
-            return (
-              <button key={s.id} onClick={() => setOpen(s)} className="relative h-full" style={{ flex: `${s.end - s.start} 1 0`, background: s.videoUrl ? "#16b8a6" : `${beat?.color ?? "#7ab82b"}66` }} aria-label={`Segment ${formatTime(s.start)}`}>
-                {s.videoUrl ? <Check className="absolute inset-0 m-auto size-3.5 text-white" /> : null}
-              </button>
-            );
-          })}
-        </div>
-        <div className="mt-1 flex justify-between font-mono text-[10px] text-muted-foreground">
-          <span>00:00</span>
-          <span>{formatTime(duration, false)}</span>
+        ) : null}
+        <div className="absolute inset-x-0 bottom-2.5 flex justify-center">
+          <div className="flex items-center gap-1 rounded-full bg-black/55 p-1 pr-3 text-white shadow-lg backdrop-blur-md">
+            <button onClick={() => (setPlaying(false), setT(0))} aria-label="Back to start" className="grid size-9 place-items-center rounded-full active:scale-90">
+              <SkipBack weight="fill" className="size-4" />
+            </button>
+            <button onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"} className="grid size-9 place-items-center rounded-full bg-white text-[#16210c] active:scale-90" disabled={!!busy}>
+              {playing ? <Pause weight="fill" className="size-4" /> : <Play weight="fill" className="size-4" />}
+            </button>
+            <span className="pl-1.5 font-mono text-[11px] font-semibold">
+              {formatTime(t)} <span className="text-white/55">/ {formatTime(duration)}</span>
+            </span>
+          </div>
         </div>
       </div>
 
-      <ol className="mt-4 space-y-3">
-        {segments.map((s, i) => {
-          const beat = project.timeline.beats.find((b) => b.id === s.beatId);
-          const data = collectSegment(project, s);
-          const shots = shotsInRange(project, s.start, s.end);
-          return (
-            <li key={s.id} className="overflow-hidden rounded-[24px] bg-white shadow-sm">
-              <div className="flex items-center gap-2 px-4 pt-3">
-                <span className="font-mono text-xs font-bold" style={{ color: beat?.color }}>
-                  #{String(i + 1).padStart(2, "0")}
-                </span>
-                <span className="text-sm font-extrabold">{beat?.title}</span>
-                <span className="flex-1" />
-                <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] font-semibold">
-                  {formatTime(s.start)}–{formatTime(s.end)} · {(s.end - s.start).toFixed(1)}s
-                </span>
+      <div className="relative flex min-h-0 flex-1 flex-col pt-2">
+        <Lanes
+          lanes={lanes}
+          items={items}
+          duration={duration}
+          selectedId={sel?.id ?? null}
+          onSelect={(id) => {
+            setPanel(null);
+            if (!id) return setSel(null);
+            const it = items.find((i) => i.id === id);
+            setSel(it ? { kind: it.lane === "video" ? "seg" : it.lane === "text" ? "text" : "music", id } : null);
+          }}
+          onMove={(id, s, e) => {
+            if (texts.some((x) => x.id === id)) patchText(id, (x) => ((x.start = s), (x.end = Math.min(duration, e))));
+            else patchMusic(id, (x) => ((x.start = s), (x.end = e)));
+          }}
+        />
+        <ToolPanel open={!!panel} title={panel ? panelTitle[panel] : ""} onClose={() => setPanel(null)} tone="#16b8a6">
+          {panel === "generate" && seg ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                {GEN_MODELS.map((m) => (
+                  <button key={m.id} onClick={() => update(project.id, (d) => void (d.render.genModel = m.id))} className={cn("rounded-[18px] p-3 text-left transition", genModel === m.id ? "text-white shadow-md" : "")} style={{ background: genModel === m.id ? m.color : `${m.color}18`, color: genModel === m.id ? undefined : m.color }}>
+                    <VideoCamera weight="fill" className="size-6" />
+                    <span className="mt-1 block text-[14px] font-extrabold">{m.label}</span>
+                    <span className={cn("text-[11px]", genModel === m.id ? "text-white/85" : "text-foreground/60")}>{chunk}s · {(credits.prices?.videoPerSecond[m.id] ?? (m.id === "seedance" ? 4 : 5)) * chunk} credits</span>
+                  </button>
+                ))}
               </div>
-              <div className="no-scrollbar flex gap-1 overflow-x-auto px-4 pt-2">
-                {shots.map((sh) => (
-                  <span key={sh.id} className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white" style={{ background: CAMERA_PRESETS[sh.params.camera].color }}>
+              <div className="space-y-1.5">
+                <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted-foreground">Sent with the prompt</p>
+                <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
+                  <Attachment label="Previz" url={seg.frameUrl} ok={!!seg.previzUrl} hint={seg.previzUrl ? (seg.previzUrl.startsWith("https://") ? "3D motion ref" : "local only") : "tap Capture previz"} icon={<Record weight="fill" className="size-5" />} />
+                  {references(seg).map((r) => (
+                    <Attachment key={r.label} label={r.label} url={r.url} ok hint="reference" icon={<ImageIcon weight="fill" className="size-5" />} />
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {shotsInRange(project, seg.start, seg.end).map((sh) => (
+                  <span key={sh.id} className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white" style={{ background: CAMERA_PRESETS[sh.params.camera].color }}>
                     {sh.shotId} {sh.params.camera}
                   </span>
                 ))}
-                {data.environment ? <span className="shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-700">{data.environment.name}</span> : null}
               </div>
-              <div className="flex gap-3 px-4 pt-2 text-[11px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <Users className="size-3" /> {data.characters.map((c) => c.name.split(" ")[0]).join(", ") || "—"}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Mic className="size-3" /> {data.shots.reduce((n, x) => n + x.dialogue.length, 0)} lines
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Clapperboard className="size-3" /> {data.shots.reduce((n, x) => n + x.actions.length, 0)} actions
-                </span>
+              {seg.job?.status === "failed" ? <p className="rounded-xl bg-red-50 p-2 text-xs font-semibold text-red-600">Last attempt failed: {seg.job.error}. Credits were refunded.</p> : null}
+              <Button variant="primary" size="lg" className="w-full" disabled={!!busy || seg.job?.status === "running" || seg.job?.status === "queued"} onClick={() => generate(seg)}>
+                {busy === `gen:${seg.id}` || seg.job?.status === "running" || seg.job?.status === "queued" ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />}
+                {seg.job?.status === "running" || seg.job?.status === "queued" ? "Rendering…" : `Generate ${chunk}s · ${cost} credits`}
+              </Button>
+              {!credits.video ? <p className="text-center text-[11px] text-muted-foreground">Connect your video API (VIDEO_API_BASE / VIDEO_API_KEY) to generate. Until then, copy the prompt or replace with your own render.</p> : null}
+            </div>
+          ) : null}
+          {panel === "prompt" && seg ? (
+            <div className="space-y-2">
+              <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
+                {VIDEO_MODELS.map((m) => (
+                  <Chip key={m.id} active={model === m.id} color="#3ba7f5" onClick={() => update(project.id, (d) => void (d.render.model = m.id))}>
+                    {m.label}
+                  </Chip>
+                ))}
               </div>
-              {s.videoUrl ? <video src={s.videoUrl} controls playsInline className="mt-3 aspect-video w-full bg-black" /> : null}
-              <div className="flex gap-2 p-3">
-                <Button size="sm" variant="secondary" className="flex-1" onClick={() => navigator.clipboard.writeText(compilePrompt(project, s, model)).then(() => toast("Prompt copied", "success"))}>
-                  <Copy /> Copy prompt
+              <pre className="max-h-[30dvh] overflow-auto whitespace-pre-wrap rounded-2xl bg-[#16210c] p-3 font-mono text-[11px] leading-relaxed text-brand-50">{compilePrompt(project, seg, model)}</pre>
+              <Button variant="secondary" className="w-full" onClick={() => navigator.clipboard.writeText(compilePrompt(project, seg, model)).then(() => toast("Prompt copied", "success"))}>
+                <Copy weight="fill" /> Copy prompt
+              </Button>
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const v = new FormData(e.currentTarget).get("url") as string;
+                  if (!/^https:\/\//.test(v)) return toast("Paste an https:// video link", "error");
+                  saveSegment(seg.id, { videoUrl: v });
+                  toast("Video linked", "success");
+                }}
+              >
+                <Input name="url" placeholder="…or paste a rendered video link" />
+                <Button type="submit" size="icon" variant="primary" aria-label="Link video">
+                  <LinkIcon weight="bold" />
                 </Button>
-                <Button size="sm" variant="soft" className="flex-1" onClick={() => setOpen(s)}>
-                  <FileVideo /> {s.videoUrl ? "Details" : "Prompt & video"}
-                </Button>
+              </form>
+            </div>
+          ) : null}
+          {panel === "chunk" ? (
+            <div className="space-y-2">
+              <p className="text-[12px] text-muted-foreground">The film is cut on shot boundaries into sequences no longer than this. Each one is generated as a {chunk}-second video.</p>
+              <Segmented value={String(chunk) as "10" | "15" | "30"} onChange={(v) => update(project.id, (d) => void (d.render.chunk = Number(v) as 10 | 15 | 30))} options={["10", "15", "30"].map((v) => ({ value: v as "10" | "15" | "30", label: `${v} seconds` }))} />
+            </div>
+          ) : null}
+          {panel === "style" ? (
+            <div className="flex flex-wrap gap-1.5">
+              {VIDEO_MODELS.map((m) => (
+                <Chip key={m.id} className="h-10" active={model === m.id} color="#3ba7f5" onClick={() => update(project.id, (d) => void (d.render.model = m.id))}>
+                  {m.label}
+                </Chip>
+              ))}
+              <Button variant="soft" className="mt-2 w-full" onClick={exportPlan}>
+                <DownloadSimple weight="fill" /> Export the full plan (JSON)
+              </Button>
+            </div>
+          ) : null}
+          {panel === "text" && text ? (
+            <div className="space-y-3">
+              <Textarea rows={2} className="min-h-0 text-base font-bold" value={text.text} onChange={(e) => patchText(text.id, (x) => void (x.text = e.target.value))} autoFocus />
+              <Segmented value={text.style} onChange={(v) => patchText(text.id, (x) => void (x.style = v))} options={[{ value: "title", label: "Title" }, { value: "caption", label: "Caption" }, { value: "label", label: "Label" }]} />
+              <Segmented value={text.position} onChange={(v) => patchText(text.id, (x) => void (x.position = v))} options={[{ value: "top", label: "Top" }, { value: "center", label: "Centre" }, { value: "bottom", label: "Bottom" }]} />
+              <div className="flex gap-2">
+                {TEXT_COLORS.map((c) => (
+                  <button key={c} onClick={() => patchText(text.id, (x) => void (x.color = c))} className={cn("size-9 rounded-full ring-2 ring-offset-2", text.color === c ? "ring-[#16210c]" : "ring-black/10")} style={{ background: c }} aria-label={c} />
+                ))}
               </div>
-            </li>
-          );
-        })}
-      </ol>
-
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <Button variant="secondary" onClick={copyAll}>
-          <Copy /> Copy all
-        </Button>
-        <Button variant="primary" onClick={exportJson}>
-          <Download /> Export plan
-        </Button>
+            </div>
+          ) : null}
+          {panel === "volume" && track ? (
+            <label className="flex items-center gap-3 text-sm font-extrabold">
+              <SpeakerHigh weight="fill" className="size-5 text-violet" />
+              <input type="range" min={0} max={1} step={0.05} value={track.volume} onChange={(e) => patchMusic(track.id, (x) => void (x.volume = Number(e.target.value)))} className="flex-1 accent-[var(--brand-500)]" />
+              {Math.round(track.volume * 100)}%
+            </label>
+          ) : null}
+          {panel === "export" && exportUrl ? (
+            <div className="space-y-3">
+              <video src={exportUrl.url} controls playsInline className="max-h-[28dvh] w-full rounded-2xl bg-black" />
+              <a href={exportUrl.url} download={exportUrl.name} className="flex h-12 items-center justify-center gap-2 rounded-[20px] bg-brand-gradient font-extrabold text-white">
+                <DownloadSimple weight="fill" className="size-5" /> Save {exportUrl.name}
+              </a>
+            </div>
+          ) : null}
+        </ToolPanel>
       </div>
 
-      {open ? <SegmentSheet project={project} seg={segments.find((x) => x.id === open.id) ?? open} onClose={() => setOpen(null)} onSave={(p) => saveSegment(open, p)} /> : null}
+      <ToolBar
+        tools={tools}
+        lead={
+          sel ? (
+            <button onClick={() => (setSel(null), setPanel(null))} aria-label="Deselect" className="flex min-w-[56px] flex-col items-center gap-1 pt-1 text-[10.5px] font-extrabold text-foreground/70">
+              <span className="grid size-11 place-items-center rounded-[16px] bg-[#16210c] text-white">
+                <CaretLeft weight="bold" className="size-5" />
+              </span>
+              Back
+            </button>
+          ) : null
+        }
+      />
     </div>
   );
 }
 
-function SegmentSheet({ project, seg, onClose, onSave }: { project: Project; seg: RenderSegment; onClose: () => void; onSave: (p: Partial<RenderSegment>) => void }) {
-  const [url, setUrl] = useState(seg.videoUrl ?? "");
-  const prompt = compilePrompt(project, seg, project.render.model);
+function Attachment({ label, url, ok, hint, icon }: { label: string; url?: string; ok: boolean; hint: string; icon: React.ReactNode }) {
   return (
-    <Sheet open onClose={onClose} title={`Segment ${formatTime(seg.start)}–${formatTime(seg.end)}`}>
-      <div className="space-y-3 pb-3">
-        <div className="rounded-2xl bg-[#16210c] p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-brand-300">{project.render.model} prompt · {prompt.length} chars</span>
-            <button className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-200" onClick={() => navigator.clipboard.writeText(prompt).then(() => toast("Prompt copied", "success"))}>
-              <Copy className="size-3" /> Copy
-            </button>
-          </div>
-          <pre className="max-h-[40dvh] overflow-auto whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed text-brand-50">{prompt}</pre>
-        </div>
-        {seg.videoUrl ? <video src={seg.videoUrl} controls playsInline className="w-full rounded-2xl bg-black" /> : null}
-        <p className="text-sm font-bold">Attach the render</p>
-        <label className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border text-sm font-semibold text-muted-foreground">
-          <Upload className="size-4" /> Upload video
-          <input
-            type="file"
-            accept="video/mp4,video/webm,video/quicktime"
-            className="hidden"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              try {
-                const r = await uploadFile(f, "video");
-                onSave({ videoUrl: r.url });
-                setUrl(r.local ? "" : r.url);
-                toast(r.local ? "Attached on this device (add R2 storage to keep videos in the cloud)." : "Video attached", "success");
-              } catch (err) {
-                toast(err instanceof Error ? err.message : "Upload failed", "error");
-              }
-            }}
-          />
-        </label>
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!/^https:\/\//.test(url)) return toast("Paste an https:// link", "error");
-            onSave({ videoUrl: url });
-            toast("Video linked", "success");
-          }}
-        >
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="…or paste a video link (https://)" />
-          <Button type="submit" size="icon" variant="primary" aria-label="Save link">
-            <Link2 />
-          </Button>
-        </form>
-        {seg.videoUrl ? (
-          <Button variant="danger" className="w-full" onClick={() => onSave({ videoUrl: undefined })}>
-            Remove video
-          </Button>
-        ) : null}
+    <div className={cn("w-24 shrink-0 overflow-hidden rounded-[16px] border-2", ok ? "border-teal" : "border-dashed border-border")}>
+      <div className="grid h-16 place-items-center bg-muted text-muted-foreground">
+        {url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt="" className="size-full object-cover" />
+        ) : (
+          icon
+        )}
       </div>
-    </Sheet>
+      <p className="truncate px-1.5 pt-1 text-[10.5px] font-extrabold">{label}</p>
+      <p className="truncate px-1.5 pb-1 text-[9.5px] text-muted-foreground">{hint}</p>
+    </div>
   );
 }

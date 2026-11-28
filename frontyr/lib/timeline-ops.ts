@@ -72,3 +72,44 @@ export function actionStart(p: Project, a: ActionClip) {
   const s = subjectAt(p, a.subjectId, Math.max(0, a.start - 0.001));
   return s ? { x: s.position[0], z: s.position[2] } : { x: 0, z: 0 };
 }
+
+/** Cut a clip in two at time t. Returns the new (right-hand) clip id. */
+export function splitClip(p: Project, id: string, t: number): string | null {
+  const c = p.timeline.clips.find((x) => x.id === id);
+  if (!c || t <= c.start + 0.15 || t >= c.end - 0.15) return null;
+  const right = { ...structuredClone(c), id: uid(c.kind[0]), start: t } as Clip;
+  if (right.kind === "action") right.path = []; // the second half starts where the first ends
+  c.end = t;
+  p.timeline.clips.push(right);
+  renumberShots(p);
+  return right.id;
+}
+
+export function duplicateClip(p: Project, id: string): string | null {
+  const c = p.timeline.clips.find((x) => x.id === id);
+  if (!c) return null;
+  const len = c.end - c.start;
+  const copy = { ...structuredClone(c), id: uid(c.kind[0]), start: c.end, end: c.end + len } as Clip;
+  p.timeline.clips.push(copy);
+  p.timeline.duration = Math.max(p.timeline.duration, copy.end);
+  renumberShots(p);
+  return copy.id;
+}
+
+export function addLine(p: Project, characterId: string, t: number): string {
+  let track = p.timeline.tracks.find((x) => x.group === "audio" && x.audioKind === "voice" && x.refId === characterId);
+  const c = p.characters.find((x) => x.id === characterId);
+  if (!track) {
+    track = { id: `t-v-${characterId}`, group: "audio", audioKind: "voice", label: `${c?.name ?? "Voice"} · voice`, refId: characterId, color: c?.color ?? "#3ba7f5" };
+    p.timeline.tracks.push(track);
+  }
+  const clip: Clip = { id: uid("d"), kind: "dialogue", trackId: track.id, characterId, start: t, end: t + 2, label: "New line", text: "New line", delivery: "", audio: { source: "browser" } };
+  p.timeline.clips.push(clip);
+  return clip.id;
+}
+
+export function addSound(p: Project, trackId: string, t: number, kind: "sfx" | "ambience" | "music" = "sfx"): string {
+  const clip: Clip = { id: uid("fx"), kind, trackId, start: t, end: t + 1.5, label: "New sound", text: "Describe the sound" };
+  p.timeline.clips.push(clip);
+  return clip.id;
+}

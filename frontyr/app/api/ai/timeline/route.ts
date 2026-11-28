@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRICES } from "@/lib/server/credits";
 import { aiRoute } from "@/lib/server/http";
 import { features } from "@/lib/server/env";
 import { structured } from "@/lib/ai/openai";
@@ -30,5 +31,5 @@ export const POST = aiRoute(
     const ai = await structured({ schema: TimelineAI, name: "director_timeline", instructions: TIMELINE_INSTRUCTIONS, input: `Subjects:\n${subjects}\n\nSets:\n${sets}\n\nScript:\n${script}` });
     return { offline: false, data: mapTimeline(ai, p) };
   },
-  { cost: 3 },
+  { credits: PRICES.timeline, reason: "timeline" },
 );

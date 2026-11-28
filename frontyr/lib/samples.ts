@@ -176,7 +176,6 @@ function labScript(): ScriptBeat[] {
   let k = 0;
   const A = (f0: number, f1: number, text: string): ScriptBlock => ({ id: `lb${++k}`, kind: "action", start: F(f0), end: F(f1 + 1), text });
   const D = (f0: number, f1: number, who: string[], delivery: string, text: string): ScriptBlock => ({ id: `lb${++k}`, kind: "dialogue", start: F(f0), end: F(f1 + 1), characterIds: who, delivery, text });
-  const S = (f0: number, f1: number, text: string): ScriptBlock => ({ id: `lb${++k}`, kind: "sound", start: F(f0), end: F(f1 + 1), text });
   return [
     {
       id: "hook",
@@ -191,12 +190,10 @@ function labScript(): ScriptBeat[] {
           blocks: [
             A(0, 57, "In a centred wide shot down the lab aisle, Chase balances a red apple on his cap on the left. The Orange Scientist faces him from the right with a bow raised and drawn. They count in unison."),
             D(1, 57, ["chase", "orange"], "counting together", "One. Two."),
-            S(0, 88, "Bowstring tension creak"),
             A(58, 88, "Ethan rushes in from the left and plants himself between them with his feet wide and both arms out."),
             D(58, 88, ["ethan"], "stepping into the line of aim", "And three!"),
             A(89, 175, "The wide holds. Ethan turns between the two scientists, gesturing as the red apple drops and travels across the glossy tiles in front of them. The Orange Scientist starts to lower his bow."),
             D(89, 175, ["ethan"], "looking between them", "Okay, guys, is this the best use of company time?"),
-            S(89, 175, "Light tap on tile, followed by a roll"),
             A(176, 264, "The Orange Scientist hesitates, bow down at his side, then raises a hand near his head. The apple settles in the foreground. Ethan answers and turns towards Chase."),
             D(176, 239, ["orange"], "hesitating", "Uhhh… yes?"),
             D(240, 264, ["ethan"], "turning to Chase", "No. Chase?"),
@@ -226,7 +223,6 @@ function labScript(): ScriptBeat[] {
           environmentId: "lab-bench",
           blocks: [
             A(595, 639, "Hard cut to the Orange Scientist seated behind the workbench. He smiles, gestures and lifts a silver Coke can."),
-            S(595, 639, "[happy noises]"),
             A(640, 687, "Ethan's green hand reaches in and takes the Coke can. The Orange Scientist reaches after it, then sags as Ethan brings a pale blue bottle into the shot and sets it on the counter."),
             D(640, 687, ["orange"], "reaching, then slumping", "Huh— awww."),
             A(688, 716, "The framing moves left along the counter to Chase. He sits in a black chair with his attention on a dark handheld device, gripping it in both hands."),
@@ -240,7 +236,6 @@ function labScript(): ScriptBeat[] {
           blocks: [
             A(754, 772, "Cut to the white shelves. The Coke can stands on the top shelf and Ethan's green hand slides the dark handheld device onto the same shelf. A blue toy car and orange fidget spinner sit below."),
             A(773, 808, "A red grid lights across the opening. The view pulls back to reveal the glowing words \"TIMEOUT SHELF\" and a padlock icon over the confiscated objects; the Lock display glows."),
-            S(773, 808, "Electronic activation tone"),
           ],
         },
       ],
@@ -502,7 +497,6 @@ export function offlineDraft(idea: string, type: VideoType, aspect: Aspect): Pro
             { id: "x3", kind: "dialogue", start: 3.2, end: 5.8, characterIds: ["bolt"], delivery: "proudly, dropping a wrench", text: "I brought every tool. Every. Single. One." },
             { id: "x4", kind: "action", start: 6, end: 9, text: "Maya turns to Bolt and points at the gadget, eyes wide." },
             { id: "x5", kind: "dialogue", start: 6.2, end: 8.8, characterIds: ["maya"], delivery: "whispering, thrilled", text: "Don't move. I think it's actually working." },
-            { id: "x6", kind: "sound", start: 6, end: 9, text: "Rising electrical hum" },
           ],
         },
       ],
@@ -521,7 +515,6 @@ export function offlineDraft(idea: string, type: VideoType, aspect: Aspect): Pro
             { id: "y1", kind: "action", start: 9, end: 12, text: "The Gadget bursts through the roll-up door and zips along the street. Maya runs after it." },
             { id: "y2", kind: "dialogue", start: 9.5, end: 11.5, characterIds: ["maya"], delivery: "shouting, running", text: "No, no, no — come back!" },
             { id: "y3", kind: "action", start: 12, end: 15, text: "Bolt jumps onto the hedge and reaches out as the Gadget arcs over the parked car." },
-            { id: "y4", kind: "sound", start: 12, end: 15, text: "Whoosh past camera, car alarm chirps" },
           ],
         },
       ],

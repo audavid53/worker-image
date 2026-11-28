@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRICES } from "@/lib/server/credits";
 import { aiRoute } from "@/lib/server/http";
 import { features } from "@/lib/server/env";
 import { structured } from "@/lib/ai/openai";
@@ -29,5 +30,5 @@ export const POST = aiRoute(
     });
     return { offline: false, data: mapCast(ai, chars) };
   },
-  { cost: 2 },
+  { credits: PRICES.cast, reason: "cast" },
 );

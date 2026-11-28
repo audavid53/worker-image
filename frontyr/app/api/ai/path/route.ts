@@ -1,3 +1,4 @@
+import { PRICES } from "@/lib/server/credits";
 import { z } from "zod";
 import { aiRoute } from "@/lib/server/http";
 import { features } from "@/lib/server/env";
@@ -25,4 +26,4 @@ export const POST = aiRoute(Body, async (b) => {
     fast: !b.topView,
   });
   return { offline: false, data: { ...out, path: out.path.slice(0, 8) } };
-});
+}, { credits: PRICES.path, reason: "path" });

@@ -7,12 +7,12 @@ export const TTS_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "
 
 /* Phase 1 — script */
 export const ScriptBlockAI = z.object({
-  kind: z.enum(["action", "dialogue", "sound"]),
+  kind: z.enum(["action", "dialogue"]),
   start: z.number().describe("seconds from the start of the film"),
   end: z.number(),
-  text: z.string().describe("action: present-tense, visual, one shot's worth; dialogue: the spoken line only; sound: the sound effect"),
-  speakers: z.array(z.string()).describe("character keys speaking this line; empty for action/sound"),
-  delivery: z.string().describe("dialogue only: how the line is acted (parenthetical), e.g. 'whispering, thrilled'; empty otherwise"),
+  text: z.string().describe("action: present-tense, visual, one shot's worth; dialogue: the spoken line only"),
+  speakers: z.array(z.string()).describe("character keys speaking this line; empty for action"),
+  delivery: z.string().describe("dialogue only: the physical action/acting while saying it (parenthetical), e.g. 'leaning in, whispering'; empty otherwise"),
 });
 
 export const ScriptAI = z.object({

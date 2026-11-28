@@ -20,6 +20,7 @@ export async function api<T>(url: string, body?: unknown, method = body === unde
   if (res.status === 401 && typeof window !== "undefined") {
     window.location.href = `/signin?next=${encodeURIComponent(window.location.pathname)}`;
   }
+  if (/^\/api\/(ai|video)\//.test(url) && typeof window !== "undefined") window.dispatchEvent(new Event("frontyr:credits"));
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status})`);
   return data as T;
 }

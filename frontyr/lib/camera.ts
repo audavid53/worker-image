@@ -292,7 +292,7 @@ export function solveCamera(params: CameraParams, lookup: SubjectLookup, progres
     const anchor = lookup(params.anchorId);
     if (anchor) {
       const f: Vec3 = [Math.sin(anchor.facing * DEG), 0, Math.cos(anchor.facing * DEG)];
-      position = add(add(anchor.position, [0, anchor.height * 0.92, 0]), scale(f, 0.12));
+      position = add(add(anchor.position, [0, anchor.height * 0.92, 0]), scale(f, Math.max(0.2, anchor.height * 0.13))); // just in front of the face, outside the head mesh
     } else {
       position = add(aim, [0, 0, 3]);
     }

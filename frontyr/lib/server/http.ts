@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import type { z } from "zod";
 import { getSessionUser, type SessionUser } from "./session";
 import { rateLimit } from "./ratelimit";
+import { charge, refund } from "./credits";
+import { features } from "./env";
 
 import { HttpError } from "./errors";
 export { HttpError };
@@ -33,16 +35,30 @@ export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T
   return parsed.data;
 }
 
-/** Wrap an AI route: auth + per-user rate limit + uniform errors. */
-export function aiRoute<T>(schema: z.ZodType<T>, handler: (body: T, user: SessionUser, req: Request) => Promise<Response | unknown>, opts: { cost?: number } = {}) {
+/**
+ * Wrap an AI route: auth, burst rate limit, credits (charged up front, refunded if the call fails)
+ * and uniform errors. Offline mode (no OpenAI key) never charges.
+ */
+export function aiRoute<T>(
+  schema: z.ZodType<T>,
+  handler: (body: T, user: SessionUser, req: Request) => Promise<Response | unknown>,
+  opts: { credits?: number; reason?: string } = {},
+) {
   return async (req: Request) => {
+    let charged: { user: SessionUser; amount: number } | null = null;
     try {
       const user = await requireUser();
-      await rateLimit(user.id, opts.cost ?? 1);
+      await rateLimit(user.id, 1);
       const body = await readBody(req, schema);
+      const amount = features.ai ? (opts.credits ?? 0) : 0;
+      if (amount > 0) {
+        await charge(user.id, amount, opts.reason ?? new URL(req.url).pathname);
+        charged = { user, amount };
+      }
       const out = await handler(body, user, req);
       return out instanceof Response ? out : json(out);
     } catch (err) {
+      if (charged) await refund(charged.user.id, charged.amount, "refund: failed request").catch(() => {});
       return errorResponse(err);
     }
   };

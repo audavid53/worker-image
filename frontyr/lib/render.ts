@@ -224,6 +224,39 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
     return model === "kling" ? text.slice(0, 2500) : text.slice(0, 1000);
   }
 
+  if (model === "minimax") {
+    // MiniMax (Hailuo) reads bracketed camera commands inline with the description.
+    const TAG: Record<string, string> = {
+      static: "[Static shot]",
+      "dolly-in": "[Push in]",
+      "dolly-out": "[Pull out]",
+      "truck-left": "[Truck left]",
+      "truck-right": "[Truck right]",
+      "pan-left": "[Pan left]",
+      "pan-right": "[Pan right]",
+      "tilt-up": "[Tilt up]",
+      "tilt-down": "[Tilt down]",
+      "crane-up": "[Pedestal up]",
+      "crane-down": "[Pedestal down]",
+      "arc-left": "[Truck left,Pan right]",
+      "arc-right": "[Truck right,Pan left]",
+      "dolly-zoom": "[Pull out,Zoom in]",
+      handheld: "[Shake]",
+    };
+    const parts: string[] = [`${project.style.prompt} ${aspect}, ${dur}s.`];
+    if (env) parts.push(`${env.name}: ${env.description}`);
+    if (cast.length) parts.push(cast.join(" | "));
+    const shots = shotsInRange(project, segment.start, segment.end);
+    d.shots.forEach((s, i) => {
+      const tag = TAG[shots[i]?.params.motion ?? "static"] ?? "[Static shot]";
+      const acts = s.actions.map((a) => `${a.who} ${a.text.split(";")[0].toLowerCase()}`).join("; ");
+      const lines = s.dialogue.map((x) => `${x.who} (${x.delivery}) says "${x.text}"`).join(" ");
+      parts.push(`${tag} ${s.camera} ${acts}. ${lines}`.trim());
+    });
+    parts.push(AVOID);
+    return parts.join("\n");
+  }
+
   if (model === "seedance") {
     const parts: string[] = [`${project.style.prompt} ${aspect}, ${dur}s.`];
     if (env) parts.push(`Scene: ${env.name}. ${env.description}`);

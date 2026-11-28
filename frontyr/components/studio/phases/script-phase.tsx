@@ -1,54 +1,67 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { MapPin, MessageSquareQuote, Pencil, Plus, RefreshCw, Sparkles, Trash2, Volume2, Clapperboard } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { BookOpenText, CaretLeft, CaretRight, ChatTeardropText, FilmSlate, MapPin, PencilSimple, Sparkle, Trash } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { Badge, Chip } from "@/components/ui/chip";
+import { Chip } from "@/components/ui/chip";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { useProjects } from "@/lib/store";
 import type { Character, Project, ScriptBlock } from "@/lib/types";
-import { cn, formatTime, uid } from "@/lib/utils";
+import { cn, uid } from "@/lib/utils";
 
 /*
- * The Frontyr script format — built for visual development, not page count:
- *  ▸ every ACTION line is one shot's worth of what the camera sees, with a timecode
- *  ▸ DIALOGUE is attached to its speaker's colour, with the DELIVERY (how it is acted) right above it
- *  ▸ SOUND cues sit inline, LOCATIONS are pills, BEATS carry their own colour into the timeline
+ * The Frontyr script: one story beat at a time.
+ *  ▸ ACTION lines describe what the camera sees (sound is implied by the action)
+ *  ▸ DIALOGUE: the speaker in their colour, (the action they do while saying it), then the line
+ * Timing lives in the data (the timeline needs it) but never clutters the page.
  */
-const LEGEND = [
-  { label: "Action", color: "#334155" },
-  { label: "Dialogue", color: "#3ba7f5" },
-  { label: "Delivery", color: "#d97706" },
-  { label: "Sound", color: "#16b8a6" },
-  { label: "Location", color: "#5f9a1c" },
-];
 
-type Editing = { beatId: string; sceneId: string; blockId: string | null; kind: ScriptBlock["kind"] } | null;
+type Editing = { beatId: string; sceneId: string; blockId: string | null; kind: "action" | "dialogue" } | null;
+
+/** Estimated screen time for a new block. */
+const durationOf = (b: Pick<ScriptBlock, "kind" | "text">) => (b.kind === "dialogue" ? Math.max(1.2, b.text.split(/\s+/).length / 2.5 + 0.4) : 3);
+
+/** Push every block that starts at or after `t` later by `dt` seconds. */
+function shiftAfter(p: Project, t: number, dt: number, except: string) {
+  for (const b of p.script)
+    for (const s of b.scenes)
+      for (const x of s.blocks)
+        if (x.id !== except && x.start >= t - 1e-6) {
+          x.start += dt;
+          x.end += dt;
+        }
+}
 
 export function ScriptPhase({ project }: { project: Project }) {
   const update = useProjects((s) => s.update);
+  const [page, setPage] = useState(0); // 0 = story setup, 1..n = beats
   const [editing, setEditing] = useState<Editing>(null);
   const [rewrite, setRewrite] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [editSetup, setEditSetup] = useState(false);
+  const touch = useRef<number | null>(null);
 
   const charById = useMemo(() => new Map(project.characters.map((c) => [c.id, c])), [project.characters]);
   const envById = useMemo(() => new Map(project.environments.map((e) => [e.id, e])), [project.environments]);
-  const duration = Math.max(0, ...project.script.flatMap((b) => b.scenes.flatMap((s) => s.blocks.map((x) => x.end))));
+  const pages = project.script.length + 1;
+  const beat = page > 0 ? project.script[page - 1] : undefined;
+  const outlineRow = beat ? project.outline.find((o) => o.beat === beat.title) ?? project.outline[page - 1] : undefined;
+  const goTo = (p: number) => setPage(Math.max(0, Math.min(pages - 1, p)));
 
   const doRewrite = async () => {
     setBusy(true);
     try {
+      const duration = Math.max(0, ...project.script.flatMap((b) => b.scenes.flatMap((s) => s.blocks.map((x) => x.end))));
       const r = await api<{ offline: boolean; data: Pick<Project, "title" | "story" | "outline" | "script" | "characters" | "environments"> }>("/api/ai/script", {
         idea: project.idea,
         type: project.type === "skit" ? "skit" : "story",
         aspect: project.aspect,
         seconds: Math.max(15, Math.min(180, Math.round(duration) || 30)),
-        notes: `${notes}\n\nCurrent script for reference:\n${project.script.map((b) => `${b.title}: ${b.summary}`).join("\n")}`,
+        notes: `${notes}\n\nCurrent beats for reference:\n${project.script.map((b) => `${b.title}: ${b.summary}`).join("\n")}`,
       });
       update(project.id, (d) => {
         Object.assign(d, r.data);
@@ -57,6 +70,7 @@ export function ScriptPhase({ project }: { project: Project }) {
       });
       setRewrite(false);
       setNotes("");
+      setPage(0);
       toast(r.offline ? "Offline mode: draft regenerated." : "Script rewritten.", "success");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Rewrite failed", "error");
@@ -66,131 +80,146 @@ export function ScriptPhase({ project }: { project: Project }) {
   };
 
   return (
-    <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6">
-      {/* Legend */}
-      <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-3">
-        {LEGEND.map((l) => (
-          <span key={l.label} className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold shadow-sm">
-            <span className="size-2 rounded-full" style={{ background: l.color }} />
-            {l.label}
-          </span>
-        ))}
-        <span className="inline-flex shrink-0 items-center rounded-full bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-muted-foreground shadow-sm">{formatTime(duration, false)} total</span>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Beat pager */}
+      <div className="flex items-center gap-2 px-4 pb-3">
+        <button onClick={() => goTo(page - 1)} disabled={page === 0} aria-label="Previous beat" className="grid size-11 shrink-0 place-items-center rounded-full bg-[#16210c] text-white shadow-md transition active:scale-90 disabled:opacity-25">
+          <CaretLeft weight="bold" className="size-5" />
+        </button>
+        <div className="min-w-0 flex-1 text-center">
+          <p className="truncate text-[15px] font-extrabold" style={{ color: beat?.color ?? "var(--brand-700)" }}>
+            {beat ? beat.title : "Story setup"}
+          </p>
+          <div className="mt-1 flex justify-center gap-1">
+            {Array.from({ length: pages }, (_, i) => (
+              <button key={i} onClick={() => goTo(i)} aria-label={i === 0 ? "Story setup" : project.script[i - 1].title} className={cn("h-1.5 rounded-full transition-all", i === page ? "w-6" : "w-1.5 bg-black/15")} style={i === page ? { background: beat?.color ?? "var(--brand-500)" } : undefined} />
+            ))}
+          </div>
+        </div>
+        <button onClick={() => goTo(page + 1)} disabled={page >= pages - 1} aria-label="Next beat" className="grid size-11 shrink-0 place-items-center rounded-full bg-[#16210c] text-white shadow-md transition active:scale-90 disabled:opacity-25">
+          <CaretRight weight="bold" className="size-5" />
+        </button>
       </div>
 
-      {/* Story setup */}
-      <section className="rounded-[24px] bg-white p-4 shadow-sm">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-[13px] font-extrabold uppercase tracking-wider text-brand-700">Story setup</h2>
-          <Button size="iconSm" variant="ghost" onClick={() => setEditSetup(true)} aria-label="Edit story setup">
-            <Pencil />
-          </Button>
-        </div>
-        <p className="text-[15px] font-semibold leading-snug">{project.story.logline}</p>
-        <dl className="mt-3 space-y-2.5 text-[13.5px] leading-relaxed">
-          <div>
-            <dt className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Premise</dt>
-            <dd>{project.story.premise}</dd>
-          </div>
-          <div>
-            <dt className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Characters</dt>
-            <dd>{project.story.charactersOverview}</dd>
-            <dd className="mt-1.5 flex flex-wrap gap-1.5">
-              {project.characters.map((c) => (
-                <span key={c.id} className="rounded-full px-2.5 py-0.5 text-[11px] font-bold text-white" style={{ background: c.color }}>
-                  {c.name}
+      <div
+        key={page}
+        className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6 animate-in fade-in slide-in-from-right-4 duration-300"
+        onTouchStart={(e) => (touch.current = e.touches[0].clientX)}
+        onTouchEnd={(e) => {
+          if (touch.current === null) return;
+          const dx = e.changedTouches[0].clientX - touch.current;
+          touch.current = null;
+          if (Math.abs(dx) > 70) goTo(page + (dx < 0 ? 1 : -1));
+        }}
+      >
+        {page === 0 ? (
+          <>
+            <section className="rounded-[26px] bg-white p-4 shadow-sm">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-extrabold uppercase tracking-wider text-brand-700">
+                  <BookOpenText weight="fill" className="size-4" /> Premise
                 </span>
-              ))}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Environments</dt>
-            <dd>{project.story.environmentsOverview}</dd>
-            <dd className="mt-1.5 flex flex-wrap gap-1.5">
-              {project.environments.map((e) => (
-                <span key={e.id} className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-bold text-brand-700">
-                  <MapPin className="size-3" />
-                  {e.name}
-                </span>
-              ))}
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      {/* Outline */}
-      <section className="mt-4">
-        <h2 className="mb-2 px-1 text-[13px] font-extrabold uppercase tracking-wider text-brand-700">Story outline</h2>
-        <ol className="space-y-2">
-          {project.outline.map((o, i) => (
-            <li key={o.id} className="flex gap-3 rounded-[20px] bg-white p-3 shadow-sm">
-              <span className="font-mono text-xs font-bold text-violet">{String(i + 1).padStart(2, "0")}</span>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-muted-foreground">{o.sequence}</span>
-                  <Badge color={project.script.find((b) => b.title === o.beat)?.color ?? "#8b6cf6"}>{o.beat}</Badge>
-                </div>
-                <p className="mt-1 text-[13.5px] leading-snug">{o.summary}</p>
+                <Button size="iconSm" variant="soft" onClick={() => setEditSetup(true)} aria-label="Edit story setup">
+                  <PencilSimple weight="fill" />
+                </Button>
               </div>
-            </li>
-          ))}
-        </ol>
-      </section>
+              <p className="text-[16px] font-bold leading-snug">{project.story.logline}</p>
+              <p className="mt-2 text-[14px] leading-relaxed text-foreground/80">{project.story.premise}</p>
+            </section>
 
-      {/* Script */}
-      <section className="mt-5 space-y-5">
-        {project.script.map((beat) => (
-          <article key={beat.id} className="overflow-hidden rounded-[24px] bg-white shadow-sm">
-            <header className="px-4 pb-3 pt-4" style={{ background: `linear-gradient(180deg, ${beat.color}1a, transparent)` }}>
-              <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Main script / {beat.sequence}</p>
-              <h3 className="mt-0.5 flex items-center gap-2 text-xl font-extrabold tracking-tight">
-                <span className="h-5 w-1.5 rounded-full" style={{ background: beat.color }} />
-                {beat.title}
-              </h3>
-              <p className="mt-1 text-[13px] italic leading-snug text-muted-foreground">{beat.summary}</p>
-            </header>
-            {beat.scenes.map((scene) => (
-              <div key={scene.id} className="border-t border-border/70 px-4 py-3">
-                <div className="mb-2 flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-500 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">
-                    <MapPin className="size-3" />
-                    {envById.get(scene.environmentId)?.name ?? "Location"}
+            <section className="mt-3 rounded-[26px] bg-white p-4 shadow-sm">
+              <p className="mb-2 text-[12px] font-extrabold uppercase tracking-wider text-pink">Characters</p>
+              <p className="text-[14px] leading-relaxed text-foreground/80">{project.story.charactersOverview}</p>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {project.characters.map((c) => (
+                  <span key={c.id} className="rounded-full px-3 py-1 text-xs font-extrabold text-white" style={{ background: c.color }}>
+                    {c.name}
                   </span>
-                  {scene.continued ? <span className="text-[11px] italic text-muted-foreground">(continued)</span> : null}
-                </div>
-                <div className="space-y-2.5">
-                  {scene.blocks.map((b) => (
-                    <BlockView key={b.id} block={b} chars={charById} onEdit={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: b.id, kind: b.kind })} />
-                  ))}
-                </div>
-                <div className="mt-2 flex gap-1.5">
-                  <Chip onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "action" })}>
-                    <Plus /> Action
-                  </Chip>
-                  <Chip onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "dialogue" })}>
-                    <Plus /> Line
-                  </Chip>
-                  <Chip onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "sound" })}>
-                    <Plus /> Sound
-                  </Chip>
-                </div>
+                ))}
               </div>
-            ))}
-          </article>
-        ))}
-      </section>
+            </section>
 
-      <Button variant="soft" className="mt-5 w-full" onClick={() => setRewrite(true)}>
-        <Sparkles /> Rewrite with notes
-      </Button>
+            <section className="mt-3 rounded-[26px] bg-white p-4 shadow-sm">
+              <p className="mb-2 text-[12px] font-extrabold uppercase tracking-wider text-amber-600">Environments</p>
+              <p className="text-[14px] leading-relaxed text-foreground/80">{project.story.environmentsOverview}</p>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {project.environments.map((e) => (
+                  <span key={e.id} className="inline-flex items-center gap-1 rounded-full bg-amber/15 px-3 py-1 text-xs font-extrabold text-amber-700">
+                    <MapPin weight="fill" className="size-3.5" />
+                    {e.name}
+                  </span>
+                ))}
+              </div>
+            </section>
+
+            <p className="mb-2 mt-5 px-1 text-[12px] font-extrabold uppercase tracking-wider text-brand-700">Outline · tap a beat</p>
+            <ol className="space-y-2">
+              {project.script.map((b, i) => (
+                <li key={b.id}>
+                  <button onClick={() => goTo(i + 1)} className="flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
+                    <span className="grid size-12 shrink-0 place-items-center rounded-2xl text-lg font-extrabold text-white" style={{ background: b.color }}>
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-semibold text-muted-foreground">{b.sequence}</span>
+                      <span className="block font-extrabold">{b.title}</span>
+                      <span className="line-clamp-2 text-[12.5px] text-muted-foreground">{b.summary}</span>
+                    </span>
+                    <CaretRight weight="bold" className="size-4 shrink-0 text-muted-foreground" />
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <Button variant="soft" className="mt-4 w-full" onClick={() => setRewrite(true)}>
+              <Sparkle weight="fill" /> Rewrite with notes
+            </Button>
+          </>
+        ) : beat ? (
+          <>
+            <section className="relative overflow-hidden rounded-[26px] p-4 text-white shadow-card" style={{ background: `linear-gradient(140deg, ${beat.color}, ${beat.color}bb)` }}>
+              <span className="absolute -right-6 -top-6 size-24 rounded-full bg-white/15" />
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/80">
+                {/^\d/.test(beat.sequence) ? beat.sequence : `${String(page).padStart(2, "0")} · ${beat.sequence}`}
+              </p>
+              <p className="text-2xl font-extrabold tracking-tight">{beat.title}</p>
+              <p className="mt-1 text-[13.5px] leading-snug text-white/90">{outlineRow?.summary ?? beat.summary}</p>
+            </section>
+
+            {beat.scenes.map((scene) => (
+              <section key={scene.id} className="mt-3 rounded-[26px] bg-white p-4 shadow-sm">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-3 py-1.5 text-[11.5px] font-extrabold uppercase tracking-wide text-white">
+                  <MapPin weight="fill" className="size-3.5" />
+                  {envById.get(scene.environmentId)?.name ?? "Location"}
+                  {scene.continued ? " (cont.)" : ""}
+                </span>
+                <div className="mt-3 space-y-3.5">
+                  {scene.blocks
+                    .filter((b) => b.kind !== "sound")
+                    .map((b) => (
+                      <BlockView key={b.id} block={b} chars={charById} onEdit={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: b.id, kind: b.kind === "dialogue" ? "dialogue" : "action" })} />
+                    ))}
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "action" })} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 text-sm font-extrabold text-slate-700 active:scale-95">
+                    <FilmSlate weight="fill" className="size-4" /> Action
+                  </button>
+                  <button onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "dialogue" })} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-sky/15 text-sm font-extrabold text-sky active:scale-95">
+                    <ChatTeardropText weight="fill" className="size-4" /> Line
+                  </button>
+                </div>
+              </section>
+            ))}
+          </>
+        ) : null}
+      </div>
 
       <BlockEditor project={project} editing={editing} onClose={() => setEditing(null)} />
 
       <Sheet open={rewrite} onClose={() => setRewrite(false)} title="Rewrite the script">
         <p className="mb-3 text-sm text-muted-foreground">Give notes like a director: what to cut, punch up or change. This replaces the current draft.</p>
-        <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={5} placeholder="Make the ending land harder. Give Chase one more insult. Keep it under 30 seconds." />
+        <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={5} placeholder="Make the ending land harder. Give Chase one more insult." />
         <Button variant="primary" className="mt-3 w-full" onClick={doRewrite} disabled={busy || notes.trim().length < 3}>
-          {busy ? <RefreshCw className="animate-spin" /> : <Sparkles />} {busy ? "Rewriting…" : "Rewrite"}
+          <Sparkle weight="fill" /> {busy ? "Rewriting…" : "Rewrite"}
         </Button>
       </Sheet>
 
@@ -222,58 +251,36 @@ export function ScriptPhase({ project }: { project: Project }) {
 }
 
 function BlockView({ block, chars, onEdit }: { block: ScriptBlock; chars: Map<string, Character>; onEdit: () => void }) {
-  const time = (
-    <span className="mb-1 inline-block rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-muted-foreground">
-      {formatTime(block.start)} – {formatTime(block.end)}
-    </span>
-  );
   if (block.kind === "dialogue") {
     const speakers = block.characterIds.map((id) => chars.get(id)).filter(Boolean) as Character[];
     const color = speakers[0]?.color ?? "#3ba7f5";
     return (
-      <button onClick={onEdit} className="block w-full rounded-2xl py-1 pl-3 pr-2 text-left transition hover:bg-black/[0.02]" style={{ borderLeft: `3px solid ${color}` }}>
-        <div className="flex items-center gap-2">
-          <span className="text-[12.5px] font-extrabold uppercase tracking-wide" style={{ color }}>
-            {speakers.map((s) => s.name).join(" & ") || "Unknown"}
-          </span>
-          <span className="font-mono text-[10px] text-muted-foreground">{formatTime(block.start)}</span>
-        </div>
-        {block.delivery ? <p className="text-[12.5px] italic text-amber-600">({block.delivery})</p> : null}
-        <p className="text-[15px] font-medium leading-snug text-foreground">
-          <MessageSquareQuote className="mr-1 inline size-3.5 -translate-y-px opacity-40" />
-          {block.text}
-        </p>
-      </button>
-    );
-  }
-  if (block.kind === "sound") {
-    return (
-      <button onClick={onEdit} className="flex w-full items-center gap-2 rounded-xl bg-teal/10 px-2.5 py-1.5 text-left text-[12.5px] font-semibold text-teal">
-        <Volume2 className="size-3.5 shrink-0" /> <span className="flex-1">{block.text}</span>
-        <span className="font-mono text-[10px] opacity-70">{formatTime(block.start)}</span>
+      <button onClick={onEdit} className="block w-full rounded-[18px] px-3.5 py-2.5 text-left transition active:scale-[0.99]" style={{ background: `${color}14` }}>
+        <span className="text-[13px] font-extrabold uppercase tracking-wide" style={{ color }}>
+          {speakers.map((s) => s.name).join(" & ") || "Unknown"}
+        </span>
+        {block.delivery ? <span className="ml-1.5 text-[13px] italic text-amber-700">({block.delivery})</span> : null}
+        <p className="mt-0.5 text-[16px] font-semibold leading-snug text-foreground">{block.text}</p>
       </button>
     );
   }
   return (
-    <button onClick={onEdit} className="block w-full rounded-2xl text-left transition hover:bg-black/[0.02]">
-      {time}
-      <p className="text-[14px] leading-relaxed text-slate-700">
-        <Clapperboard className="mr-1 inline size-3.5 -translate-y-px text-slate-400" />
-        <HighlightNames text={block.text} chars={chars} />
-      </p>
+    <button onClick={onEdit} className="block w-full text-left text-[14.5px] leading-relaxed text-slate-700 transition active:opacity-70">
+      <HighlightNames text={block.text} chars={chars} />
     </button>
   );
 }
 
 /** Character names light up in their colour inside action lines. */
 function HighlightNames({ text, chars }: { text: string; chars: Map<string, Character> }) {
-  const names = [...chars.values()].map((c) => c.name).sort((a, b) => b.length - a.length);
+  const list = [...chars.values()];
+  const names = list.map((c) => c.name).sort((a, b) => b.length - a.length);
   if (!names.length) return <>{text}</>;
   const re = new RegExp(`(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g");
   return (
     <>
       {text.split(re).map((part, i) => {
-        const c = [...chars.values()].find((x) => x.name === part);
+        const c = list.find((x) => x.name === part);
         return c ? (
           <b key={i} style={{ color: c.color }}>
             {part}
@@ -288,34 +295,22 @@ function HighlightNames({ text, chars }: { text: string; chars: Map<string, Char
 
 function BlockEditor({ project, editing, onClose }: { project: Project; editing: Editing; onClose: () => void }) {
   const update = useProjects((s) => s.update);
-  const existing = useMemo(() => {
-    if (!editing?.blockId) return null;
-    return project.script.find((b) => b.id === editing.beatId)?.scenes.find((s) => s.id === editing.sceneId)?.blocks.find((b) => b.id === editing.blockId) ?? null;
-  }, [editing, project.script]);
   const [draft, setDraft] = useState<ScriptBlock | null>(null);
-  const [key, setKey] = useState<string>("");
+  const [key, setKey] = useState("");
 
+  const existing = editing?.blockId ? project.script.find((b) => b.id === editing.beatId)?.scenes.find((s) => s.id === editing.sceneId)?.blocks.find((b) => b.id === editing.blockId) : undefined;
   const editingKey = editing ? `${editing.sceneId}:${editing.blockId ?? "new"}:${editing.kind}` : "";
   if (editingKey !== key) {
     setKey(editingKey);
-    if (editing) {
-      if (existing) setDraft(structuredClone(existing));
-      else {
-        const scene = project.script.find((b) => b.id === editing.beatId)?.scenes.find((s) => s.id === editing.sceneId);
-        const last = scene?.blocks[scene.blocks.length - 1];
-        const start = last?.end ?? 0;
-        const base = { id: uid("k"), start, end: start + 3 };
-        setDraft(
-          editing.kind === "dialogue"
-            ? { ...base, kind: "dialogue", characterIds: project.characters[0] ? [project.characters[0].id] : [], delivery: "", text: "" }
-            : editing.kind === "sound"
-              ? { ...base, kind: "sound", text: "" }
-              : { ...base, kind: "action", text: "" },
-        );
-      }
-    } else setDraft(null);
+    if (!editing) setDraft(null);
+    else if (existing) setDraft(structuredClone(existing));
+    else
+      setDraft(
+        editing.kind === "dialogue"
+          ? { id: uid("k"), kind: "dialogue", start: 0, end: 0, characterIds: project.characters[0] ? [project.characters[0].id] : [], delivery: "", text: "" }
+          : { id: uid("k"), kind: "action", start: 0, end: 0, text: "" },
+      );
   }
-
   if (!editing || !draft) return null;
 
   const save = () => {
@@ -324,11 +319,17 @@ function BlockEditor({ project, editing, onClose }: { project: Project; editing:
       const scene = d.script.find((b) => b.id === editing.beatId)?.scenes.find((s) => s.id === editing.sceneId);
       if (!scene) return;
       const i = scene.blocks.findIndex((b) => b.id === draft.id);
-      if (i >= 0) scene.blocks[i] = draft;
-      else scene.blocks.push(draft);
-      scene.blocks.sort((a, b) => a.start - b.start);
-      d.timeline = { duration: 0, beats: [], tracks: [], clips: [] };
+      if (i >= 0) {
+        scene.blocks[i] = draft;
+      } else {
+        // New blocks go at the end of the scene; everything after moves later to make room.
+        const start = Math.max(0, ...scene.blocks.map((b) => b.end));
+        const dur = durationOf(draft);
+        shiftAfter(d, start, dur, draft.id);
+        scene.blocks.push({ ...draft, start, end: start + dur });
+      }
     });
+    if (project.timeline.clips.length) toast("Script updated. The directed timeline keeps your edits — add the new moment there too.");
     onClose();
   };
   const remove = () => {
@@ -343,11 +344,11 @@ function BlockEditor({ project, editing, onClose }: { project: Project; editing:
     <Sheet
       open
       onClose={onClose}
-      title={existing ? `Edit ${draft.kind}` : `New ${draft.kind}`}
+      title={existing ? (draft.kind === "dialogue" ? "Edit line" : "Edit action") : draft.kind === "dialogue" ? "New line" : "New action"}
       actions={
         existing ? (
           <Button size="iconSm" variant="danger" onClick={remove} aria-label="Delete">
-            <Trash2 />
+            <Trash weight="fill" />
           </Button>
         ) : null
       }
@@ -359,38 +360,23 @@ function BlockEditor({ project, editing, onClose }: { project: Project; editing:
               <Label>Who speaks</Label>
               <div className="flex flex-wrap gap-1.5">
                 {project.characters.map((c) => (
-                  <Chip
-                    key={c.id}
-                    active={draft.characterIds.includes(c.id)}
-                    color={c.color}
-                    onClick={() => setDraft({ ...draft, characterIds: draft.characterIds.includes(c.id) ? draft.characterIds.filter((x) => x !== c.id) : [...draft.characterIds, c.id] })}
-                  >
+                  <Chip key={c.id} active={draft.characterIds.includes(c.id)} color={c.color} onClick={() => setDraft({ ...draft, characterIds: draft.characterIds.includes(c.id) ? draft.characterIds.filter((x) => x !== c.id) : [...draft.characterIds, c.id] })}>
                     {c.name}
                   </Chip>
                 ))}
               </div>
             </div>
             <div>
-              <Label>Delivery — how it&apos;s acted</Label>
-              <Input value={draft.delivery} onChange={(e) => setDraft({ ...draft, delivery: e.target.value })} placeholder="whispering, leaning in" className="italic" />
+              <Label>(What they do while saying it)</Label>
+              <Input value={draft.delivery} onChange={(e) => setDraft({ ...draft, delivery: e.target.value })} placeholder="leaning in, whispering" className="italic" />
             </div>
           </>
         ) : null}
         <div>
-          <Label>{draft.kind === "dialogue" ? "Line" : draft.kind === "sound" ? "Sound" : "What the camera sees"}</Label>
+          <Label>{draft.kind === "dialogue" ? "Line" : "What the camera sees"}</Label>
           <Textarea rows={draft.kind === "action" ? 4 : 2} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} autoFocus />
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <Label>Start (s)</Label>
-            <Input type="number" step="0.1" min={0} value={draft.start} onChange={(e) => setDraft({ ...draft, start: Number(e.target.value) })} />
-          </div>
-          <div>
-            <Label>End (s)</Label>
-            <Input type="number" step="0.1" min={0} value={draft.end} onChange={(e) => setDraft({ ...draft, end: Number(e.target.value) })} />
-          </div>
-        </div>
-        <Button variant="primary" className={cn("w-full")} onClick={save}>
+        <Button variant="primary" className="w-full" onClick={save}>
           Save
         </Button>
       </div>

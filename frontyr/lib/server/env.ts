@@ -18,6 +18,14 @@ export const env = {
   upstashUrl: e.UPSTASH_REDIS_REST_URL ?? "",
   upstashToken: e.UPSTASH_REDIS_REST_TOKEN ?? "",
   dailyAiLimit: Number(e.AI_DAILY_LIMIT ?? 150),
+  signupCredits: Number(e.SIGNUP_CREDITS ?? 200),
+  devCredits: Number(e.DEV_CREDITS ?? 1000),
+  video: {
+    base: e.VIDEO_API_BASE?.replace(/\/$/, "") ?? "",
+    key: e.VIDEO_API_KEY ?? "",
+    seedance: e.VIDEO_MODEL_SEEDANCE || "seedance",
+    minimax: e.VIDEO_MODEL_MINIMAX || "minimax",
+  },
   r2: {
     accountId: e.R2_ACCOUNT_ID ?? "",
     accessKeyId: e.R2_ACCESS_KEY_ID ?? "",
@@ -32,6 +40,7 @@ export const features = {
   ai: !!env.openaiKey,
   db: !!env.databaseUrl,
   redis: !!(env.upstashUrl && env.upstashToken),
+  video: !!(env.video.base && env.video.key),
   storage: !!(env.r2.accountId && env.r2.accessKeyId && env.r2.secretAccessKey && env.r2.bucket && env.r2.publicBase),
 };
 

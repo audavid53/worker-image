@@ -100,6 +100,8 @@ export interface StyleCard {
   references: string;
   prompt: string; // compiled style prompt used in every render prompt
   imageUrl?: string;
+  /** An image the user attached as reference (used by vision checks and image-to-image). */
+  refUrl?: string;
 }
 
 export const BLOCKOUT_KINDS = ["humanoid", "robot", "creature", "prop"] as const;
@@ -132,6 +134,7 @@ export interface Character {
   ttsVoice?: string;
   prompt: string; // compiled appearance prompt for image/video models
   imageUrl?: string;
+  refUrl?: string;
   blockout: Blockout;
 }
 
@@ -161,6 +164,7 @@ export interface Environment {
   lighting: string;
   prompt: string;
   imageUrl?: string;
+  refUrl?: string;
   size: [number, number]; // width (x) × depth (z) in metres
   floorColor: string;
   skyColor: string;
@@ -347,15 +351,33 @@ export interface Timeline {
 
 /* ───────────────────────── Render ───────────────────────── */
 
+/** Prompt styles (how the compiled prompt is phrased). */
 export const VIDEO_MODELS = [
   { id: "generic", label: "Any model" },
+  { id: "seedance", label: "Seedance" },
+  { id: "minimax", label: "MiniMax" },
   { id: "sora", label: "Sora" },
   { id: "veo", label: "Veo" },
   { id: "kling", label: "Kling" },
   { id: "runway", label: "Runway" },
-  { id: "seedance", label: "Seedance" },
 ] as const;
 export type VideoModel = (typeof VIDEO_MODELS)[number]["id"];
+
+/** Models the render stage can generate with through the video aggregator. */
+export const GEN_MODELS = [
+  { id: "seedance", label: "Seedance", color: "#16b8a6" },
+  { id: "minimax", label: "MiniMax", color: "#8b6cf6" },
+] as const;
+export type GenModel = (typeof GEN_MODELS)[number]["id"];
+
+export interface VideoJob {
+  id: string; // our job id
+  model: GenModel;
+  status: "queued" | "running" | "succeeded" | "failed";
+  credits: number;
+  error?: string;
+  createdAt: string;
+}
 
 export interface RenderSegment {
   id: string;
@@ -363,14 +385,42 @@ export interface RenderSegment {
   start: number;
   end: number;
   shotIds: string[];
+  /** Generated or uploaded video that replaces the previz for this segment. */
   videoUrl?: string;
+  /** Recorded 3D previz of the segment (sent to the video model as motion reference). */
+  previzUrl?: string;
+  /** First frame of the previz (image-to-video start frame). */
+  frameUrl?: string;
+  job?: VideoJob;
   note?: string;
+}
+
+export interface TextOverlay {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+  position: "top" | "center" | "bottom";
+  style: "title" | "caption" | "label";
+  color: string;
+}
+
+export interface MusicClip {
+  id: string;
+  start: number;
+  end: number;
+  name: string;
+  url: string;
+  volume: number; // 0..1
 }
 
 export interface RenderSettings {
   chunk: 10 | 15 | 30;
   model: VideoModel;
+  genModel?: GenModel;
   segments: RenderSegment[];
+  texts?: TextOverlay[];
+  music?: MusicClip[];
 }
 
 /* ───────────────────────── Project ───────────────────────── */

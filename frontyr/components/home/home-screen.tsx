@@ -3,25 +3,25 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Boxes, Clapperboard, Drama, Film, GraduationCap, Laugh, Lock, ScrollText, Shapes, Sparkles, Users, Video } from "lucide-react";
+import { ArrowRight, Cube, FilmSlate, FilmStrip, GraduationCap, Lock, MaskHappy, Scroll, Shapes, Smiley, Sparkle, UsersThree } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { ASPECTS, VIDEO_TYPES, type Aspect, type VideoType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const TYPE_STYLE: Record<VideoType, { icon: typeof Film; bg: string; fg: string }> = {
-  story: { icon: Drama, bg: "linear-gradient(160deg,#b4e05a,#7ab82b)", fg: "#fff" },
-  skit: { icon: Laugh, bg: "linear-gradient(160deg,#ffd27a,#ff9f1c)", fg: "#fff" },
+const TYPE_STYLE: Record<VideoType, { icon: typeof FilmStrip; bg: string; fg: string }> = {
+  story: { icon: MaskHappy, bg: "linear-gradient(160deg,#b4e05a,#7ab82b)", fg: "#fff" },
+  skit: { icon: Smiley, bg: "linear-gradient(160deg,#ffd27a,#ff9f1c)", fg: "#fff" },
   educational: { icon: GraduationCap, bg: "linear-gradient(160deg,#a5d8ff,#3ba7f5)", fg: "#fff" },
   motion: { icon: Shapes, bg: "linear-gradient(160deg,#d3c4ff,#8b6cf6)", fg: "#fff" },
 };
 
 const STAGES = [
-  { icon: ScrollText, title: "Script", text: "Every action, line and delivery, colour-coded.", color: "#8b6cf6", img: "https://images.unsplash.com/photo-1455390582262-044cdead277a?w=240&q=70&auto=format&fit=crop" },
-  { icon: Users, title: "Style & cast", text: "Character sheets with wants, needs and a block-out body.", color: "#f25ca2", img: "https://images.unsplash.com/photo-1485846234645-a62644f84728?w=240&q=70&auto=format&fit=crop" },
-  { icon: Boxes, title: "Sets", text: "Concept art → 3D block-out you can drag around.", color: "#ffb020", img: "https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=240&q=70&auto=format&fit=crop" },
-  { icon: Clapperboard, title: "Direct", text: "Five cameras always rolling. Pick a focus, snap a shot.", color: "#3ba7f5", img: "https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?w=240&q=70&auto=format&fit=crop" },
-  { icon: Video, title: "Render", text: "10/15/30 s chunks with prompts that know every shot.", color: "#16b8a6", img: "https://images.unsplash.com/photo-1440404653325-ab127d49abc1?w=240&q=70&auto=format&fit=crop" },
+  { icon: Scroll, title: "Script", text: "Every action, line and delivery, colour-coded.", color: "#8b6cf6", img: "https://images.unsplash.com/photo-1455390582262-044cdead277a?w=240&q=70&auto=format&fit=crop" },
+  { icon: UsersThree, title: "Style & cast", text: "Character sheets with wants, needs and a block-out body.", color: "#f25ca2", img: "https://images.unsplash.com/photo-1485846234645-a62644f84728?w=240&q=70&auto=format&fit=crop" },
+  { icon: Cube, title: "Sets", text: "Concept art → 3D block-out you can drag around.", color: "#ffb020", img: "https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=240&q=70&auto=format&fit=crop" },
+  { icon: FilmSlate, title: "Direct", text: "Five cameras always rolling. Pick a focus, snap a shot.", color: "#3ba7f5", img: "https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?w=240&q=70&auto=format&fit=crop" },
+  { icon: FilmStrip, title: "Render", text: "10/15/30 s chunks with prompts that know every shot.", color: "#16b8a6", img: "https://images.unsplash.com/photo-1440404653325-ab127d49abc1?w=240&q=70&auto=format&fit=crop" },
 ];
 
 function AspectGlyph({ w, h, active }: { w: number; h: number; active: boolean }) {
@@ -50,7 +50,7 @@ export function HomeScreen() {
           <div className="pointer-events-none absolute -right-10 -top-10 size-44 rounded-full bg-white/15" />
           <div className="pointer-events-none absolute -bottom-16 right-10 size-40 rounded-full bg-white/10" />
           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider backdrop-blur">
-            <Sparkles className="size-3.5" /> Pre-visualisation for AI video
+            <Sparkle weight="fill" className="size-3.5" /> Pre-visualisation for AI video
           </span>
           <h1 className="mt-4 text-[34px] font-extrabold leading-[1.02] tracking-[-0.035em]">
             Visualize your prompt.
@@ -86,7 +86,7 @@ export function HomeScreen() {
                   style={{ background: st.bg, color: st.fg }}
                 >
                   <span className="grid size-10 place-items-center rounded-2xl bg-white/25 backdrop-blur">
-                    <Icon className="size-5" />
+                    <Icon weight="fill" className="size-6" />
                   </span>
                   <span>
                     <span className="block text-[15px] font-bold leading-tight">{t.label}</span>
@@ -94,7 +94,7 @@ export function HomeScreen() {
                   </span>
                   {!t.available ? (
                     <span className="absolute right-3 top-3 grid size-6 place-items-center rounded-full bg-white/30">
-                      <Lock className="size-3" />
+                      <Lock weight="fill" className="size-3" />
                     </span>
                   ) : null}
                 </button>
@@ -139,7 +139,7 @@ export function HomeScreen() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={s.img} alt="" className="size-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = "none")} />
                   <span className="absolute inset-0 grid place-items-center" style={{ background: `linear-gradient(160deg, ${s.color}55, ${s.color}cc)` }}>
-                    <s.icon className="size-6 text-white" />
+                    <s.icon weight="fill" className="size-7 text-white" />
                   </span>
                 </span>
                 <span className="min-w-0 flex-1">
@@ -157,7 +157,7 @@ export function HomeScreen() {
 
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] bg-gradient-to-t from-background via-background to-transparent px-5 pb-[max(env(safe-area-inset-bottom),18px)] pt-6">
         <Button variant="primary" size="lg" className="w-full" onClick={go}>
-          Start directing <ArrowRight />
+          Start directing <ArrowRight weight="bold" />
         </Button>
       </div>
     </div>

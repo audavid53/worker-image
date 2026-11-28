@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Clapperboard, FlaskConical, LogOut, Plus, Trash2 } from "lucide-react";
+import { FilmSlate, Flask, Plus, SignOut, Trash } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
@@ -48,7 +48,7 @@ export function StudioHome() {
             <span className="grid size-8 place-items-center rounded-full bg-brand-100 text-xs font-bold text-brand-800">{me?.user?.name?.[0] ?? "·"}</span>
           )}
           <Button size="iconSm" variant="ghost" onClick={signOut} aria-label="Sign out">
-            <LogOut />
+            <SignOut weight="bold" />
           </Button>
         </div>
       </header>
@@ -64,7 +64,7 @@ export function StudioHome() {
 
       <button onClick={openSample} className="mt-5 flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
         <span className="grid size-14 place-items-center rounded-2xl" style={{ background: "linear-gradient(160deg,#a5f3fc,#2cc4c0)" }}>
-          <FlaskConical className="size-6 text-white" />
+          <Flask weight="fill" className="size-7 text-white" />
         </span>
         <span className="flex-1">
           <span className="flex items-center gap-2 text-[15px] font-bold">
@@ -79,7 +79,7 @@ export function StudioHome() {
         <div className="h-24 animate-pulse rounded-[22px] bg-white/70" />
       ) : list.filter((p) => p.id !== "sample-lab-short").length === 0 ? (
         <div className="rounded-[22px] border-2 border-dashed border-brand-200 p-6 text-center text-sm text-muted-foreground">
-          <Clapperboard className="mx-auto mb-2 size-8 text-brand-400" />
+          <FilmSlate weight="fill" className="mx-auto mb-2 size-9 text-brand-400" />
           No projects yet. Start with an idea.
         </div>
       ) : (
@@ -118,7 +118,7 @@ export function StudioHome() {
                       toast("Project deleted");
                     }}
                   >
-                    <Trash2 className="text-muted-foreground" />
+                    <Trash weight="fill" className="text-muted-foreground" />
                   </Button>
                 </li>
               );
@@ -128,7 +128,7 @@ export function StudioHome() {
 
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] bg-gradient-to-t from-background via-background to-transparent px-5 pb-[max(env(safe-area-inset-bottom),18px)] pt-6">
         <Button variant="primary" size="lg" className="w-full" onClick={() => router.push("/studio/new")}>
-          <Plus /> New project
+          <Plus weight="bold" /> New project
         </Button>
       </div>
     </div>

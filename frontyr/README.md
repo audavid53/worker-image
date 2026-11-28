@@ -8,13 +8,15 @@ Mobile-first (designed at 390 px), installable as a web app, Next.js 16 + React 
 
 ## The five stages
 
+A green rail on the left (collapsed: vertical labels with a notch on the active stage; tap the top button for the full panel with progress and credits) moves between stages. **Direct** and **Render** open as full-screen editors; closing one returns to the rail. Editors share one CapCut-style pattern: the preview is fixed at half the screen, and the bottom toolbar of thick filled icons changes with what's selected, with panels sliding up over the tracks (never over the preview).
+
 | Stage | What you do | Where in code |
 |---|---|---|
-| **1 · Script** | Story setup → outline → colour-coded visual script. Action lines carry timecodes; dialogue carries its delivery ("how it's acted"); sound and locations sit inline. Edit any block, add blocks, or "rewrite with notes". Approve to continue. | `components/studio/phases/script-phase.tsx`, `lib/ai/prompts.ts` |
-| **2 · Style & cast** | Style card (look, palette, lighting, lens, the style prompt every render uses) and a character carousel. Each sheet has description, want, need, flaw, arc, voice direction, a visual prompt, a generated character sheet, and a **block-out model** made of primitives you can animate. | `phases/cast-phase.tsx`, `components/three/mannequin.tsx` |
-| **3 · Sets** | Concept image (generate or upload) → 3D block-out. Select and drag with pivot gizmos, axis navigator, 3D/front/top/side views, add primitives, refine by prompt ("add a red sofa against the back wall"), and a **vision check** that compares the block-out to the concept frame and offers fixes. | `phases/environment-phase.tsx`, `components/three/environment-editor.tsx` |
-| **4 · Direct (timeline)** | Beat scrubber on top, preview, filters (Camera, Sound, Characters, Objects, Scene), CapCut-style centre-playhead tracks. Selecting an action **isolates** the subject (ghosts the rest, shows only its lanes) and shows its path as a translucent thick tube you draw/drag in 3D or top view, plus AI path planning. Selecting a shot shows **all five cameras rolling at once** in a scrolling strip with a settings panel. Selecting audio lets you use the free device voice, generate an AI voice acted from the delivery note, or upload. | `phases/timeline-phase.tsx`, `components/studio/timeline/*` |
-| **5 · Render** | The film is cut on shot boundaries into ≤10/15/30 s segments. Each segment compiles style, set, cast, blocking, actions, dialogue, sound and camera into a prompt shaped for Sora, Veo, Kling, Runway, Seedance or any model. Copy, export the whole plan as JSON, and attach the rendered video to each segment. | `phases/render-phase.tsx`, `lib/render.ts` |
+| **1 · Script** | Story setup and outline, then one story beat at a time with ◀ ▶ (or swipe). Only action lines and dialogue (speaker in their colour, the action in parentheses, the line). No timestamps on the page; timing lives in the data. | `components/studio/phases/script-phase.tsx` |
+| **2 · Style & cast** | Style card plus a character carousel. Every card has an **Image ⇄ 3D** pill. Sheets: attach a reference, generate, regenerate from image; want / need / flaw / arc / voice; block-out body. | `phases/cast-phase.tsx`, `components/studio/media-card.tsx` |
+| **3 · Sets** | Image ⇄ 3D viewport. In 3D: pivot gizmos, axis navigator, view presets. The toolbar switches to object tools (colour, rename, to floor, animate, duplicate, delete) on selection. Refine by prompt; the vision check compares against the attached reference or the concept image. | `phases/environment-phase.tsx` |
+| **4 · Direct** | ◀ beat ▶ at the top. Character / Scene / Audio / Camera tabs, "+" beside every track name. Action tools: Edit, Path (translucent tube; draw, drag, or AI), Motion, Pose, Facing, Mocap, Split, Duplicate, Delete. The Camera tab overlays the five live camera squares on the preview; shot tools: Edit, Focus, Position, Frame, Motion. | `phases/timeline-phase.tsx`, `components/studio/timeline/*` |
+| **5 · Render** | The whole film on one timeline: video lane (sequences ≤ 10/15/30 s, previz until generated), text overlays, music. Per sequence: **Generate** (Seedance / MiniMax via your aggregator, sending the prompt, a captured 3D previz video plus first frame, and character, set and style references), Prompt, Capture previz, Replace (upload). **Export** records the edit, titles and music to MP4/WebM in the browser. | `phases/render-phase.tsx`, `components/studio/render/*` |
 
 ### The camera system (`lib/camera.ts`)
 
@@ -68,6 +70,11 @@ AI routes declare `maxDuration = 300` because script and timeline generation wit
 - **Media:** the browser uploads straight to R2 through 10-minute presigned URLs. Allowed types are images, audio, video and GLB, up to 200 MB.
 - **Headers:** CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` and `Permissions-Policy` are set in `next.config.ts`.
 
+### Credits and video generation
+
+- **Credits** (`lib/server/credits.ts`): every paid action has a price. Text calls cost 1–2, images 4, voices 1, video 4–5 per second by model. Credits are charged up front with one conditional `UPDATE … WHERE balance >= n`, so concurrent requests can't overspend. They are refunded automatically if the call fails, or if a video job fails later (once, tracked on the job). Every change goes into `credit_ledger`. New Google accounts get `SIGNUP_CREDITS`. Selling top-ups means a Stripe webhook that calls `refund()` (a credit) with a reason.
+- **Video** (`lib/server/video.ts`): one adapter for the aggregator. Submit → job id → the client polls `/api/video/jobs/:id` every 6 s, the server polls the provider, and finished videos are copied into R2 because provider links expire. Field names are isolated in three small functions, so you only adapt those to your API's docs.
+
 ### Capacity (1,000+ users)
 
 The app is stateless serverless with no connection pool (Neon uses HTTP), and most editing is client-side, so 1,000 concurrent users costs very little to host. The real limits are OpenAI throughput and spend:
@@ -81,7 +88,7 @@ The app is stateless serverless with no connection pool (Neon uses HTTP), and mo
 ```
 app/                    routes: / (home) · /signin · /studio · /studio/new · /studio/[id] · /api/*
 components/ui/          shadcn-style primitives + pro-sign-in-animation.tsx
-components/studio/      workspace shell, the five phases, timeline (tracks, inspectors, multicam, scene)
+components/studio/      rail, workspace, tool dock, media card, the five phases, timeline/ (tracks, panels, camera squares, scene) and render/ (lanes, player, recorder)
 components/three/       mannequin (block-out rig), primitives, stage, environment editor
 lib/                    types, camera, scene-state, build-timeline, render, timeline-ops, store, sync
 lib/ai/                 OpenAI client, schemas, prompts, mappers, offline fallbacks

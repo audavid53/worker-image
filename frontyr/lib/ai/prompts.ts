@@ -13,8 +13,8 @@ Write a VISUAL SCRIPT in the Frontyr format:
 3. An outline table: sequence (e.g. "01 The Intervention"), story beat (Hook, Setup, Escalation, Turn, Reveal, Payoff, Cliffhanger…), what happens.
 4. The script, grouped by beat → scene (one environment per scene) → blocks in time order:
    - action blocks: present tense, one shot's worth (2–5 s), say who is where and what they physically do; name characters exactly as defined.
-   - dialogue blocks: the spoken words only in "text", the speakers' keys in "speakers", and acting direction in "delivery" (how they move/feel while saying it).
-   - sound blocks: notable sound effects.
+   - dialogue blocks: the spoken words only in "text", the speakers' keys in "speakers", and in "delivery" the action they perform while saying it (how they move and feel).
+   Do not write separate sound cues: describe actions vividly enough that their sounds are obvious.
    Times are absolute seconds from the start; blocks are contiguous; dialogue overlaps the action it plays over. Aim for ~2.5 spoken words per second.
 Match the requested length and format. A skit lands a punchline in the last beat; a story has a clear setup, turn and payoff.`;
 
