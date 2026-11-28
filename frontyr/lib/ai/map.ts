@@ -1,0 +1,228 @@
+// Map AI outputs onto the project model (pure; used by API routes and tests).
+import { buildTimeline, TRACK_COLORS } from "@/lib/build-timeline";
+import { CAMERA_PRESETS } from "@/lib/camera";
+import { BEAT_COLORS, CHARACTER_COLORS } from "@/lib/samples";
+import type { ActionClip, Character, Environment, Project, SceneObject, ScriptBeat, ShotClip, SoundClip, Timeline } from "@/lib/types";
+import type { CastAI, EnvironmentAI, ScriptAI, TimelineAI } from "./schemas";
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 32) || "x";
+const hex = (s: string, fallback: string) => (/^#[0-9a-f]{6}$/i.test(s) ? s : fallback);
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export function mapScript(ai: ScriptAI): Pick<Project, "title" | "story" | "outline" | "script" | "characters" | "environments"> {
+  const charIds = new Map<string, string>();
+  const characters: Character[] = ai.characters.map((c, i) => {
+    const id = slug(c.key || c.name);
+    charIds.set(c.key, id);
+    charIds.set(c.name.toLowerCase(), id);
+    const color = CHARACTER_COLORS[i % CHARACTER_COLORS.length];
+    return {
+      id,
+      name: c.name,
+      color,
+      role: c.role,
+      description: c.description,
+      appearance: "",
+      personality: "",
+      want: "",
+      need: "",
+      flaw: "",
+      arc: "",
+      voice: "",
+      prompt: c.description,
+      blockout: { kind: "humanoid", height: 1.7, build: "average", head: "sphere", body: "capsule", color, accent: "#ffffff", eyes: 2 },
+    };
+  });
+  const envIds = new Map<string, string>();
+  const environments: Environment[] = ai.environments.map((e) => {
+    const id = slug(e.key || e.name);
+    envIds.set(e.key, id);
+    envIds.set(e.name.toLowerCase(), id);
+    return { id, name: e.name, description: e.description, mood: "", lighting: "", prompt: e.description, size: [10, 10], floorColor: "#eef2e6", skyColor: "#f8fbf4", objects: [] };
+  });
+  let k = 0;
+  const script: ScriptBeat[] = ai.beats.map((b, i) => ({
+    id: `b${i + 1}`,
+    sequence: b.sequence,
+    title: b.title,
+    summary: b.summary,
+    color: BEAT_COLORS[i % BEAT_COLORS.length],
+    scenes: b.scenes.map((s, j) => ({
+      id: `b${i + 1}s${j + 1}`,
+      environmentId: envIds.get(s.environmentKey) ?? envIds.get(s.environmentKey.toLowerCase()) ?? environments[0]?.id ?? "",
+      blocks: s.blocks.map((bl) => {
+        const start = Math.max(0, r2(bl.start));
+        const end = Math.max(start + 0.5, r2(bl.end));
+        const id = `k${++k}`;
+        if (bl.kind === "dialogue") {
+          const speakers = bl.speakers.map((sp) => charIds.get(sp) ?? charIds.get(sp.toLowerCase())).filter((x): x is string => !!x);
+          return { id, kind: "dialogue" as const, start, end, characterIds: speakers.length ? speakers : [characters[0]?.id ?? ""], delivery: bl.delivery, text: bl.text };
+        }
+        return { id, kind: bl.kind, start, end, text: bl.text };
+      }),
+    })),
+  }));
+  return {
+    title: ai.title,
+    story: { logline: ai.logline, premise: ai.premise, tone: ai.tone, charactersOverview: ai.charactersOverview, environmentsOverview: ai.environmentsOverview },
+    outline: ai.outline.map((o, i) => ({ id: `o${i + 1}`, ...o })),
+    script,
+    characters,
+    environments,
+  };
+}
+
+export function mapCast(ai: CastAI, characters: Character[]): Pick<Project, "style" | "characters"> {
+  const byKey = new Map(ai.characters.map((c) => [c.key, c]));
+  return {
+    style: { ...ai.style, palette: ai.style.palette.map((p, i) => hex(p, CHARACTER_COLORS[i % CHARACTER_COLORS.length])) },
+    characters: characters.map((c) => {
+      const a = byKey.get(c.id) ?? byKey.get(c.name) ?? ai.characters.find((x) => x.key.toLowerCase() === c.name.toLowerCase());
+      if (!a) return c;
+      return {
+        ...c,
+        appearance: a.appearance,
+        personality: a.personality,
+        want: a.want,
+        need: a.need,
+        flaw: a.flaw,
+        arc: a.arc,
+        voice: a.voice,
+        ttsVoice: a.ttsVoice,
+        prompt: a.prompt,
+        blockout: {
+          ...a.blockout,
+          height: Math.min(3, Math.max(0.3, a.blockout.height)),
+          eyes: Math.min(5, Math.max(0, a.blockout.eyes)),
+          color: hex(a.blockout.color, c.color),
+          accent: hex(a.blockout.accent, "#ffffff"),
+        },
+      };
+    }),
+  };
+}
+
+export function mapObjects(objects: EnvironmentAI["objects"], prev: SceneObject[] = []): SceneObject[] {
+  const used = new Set<string>();
+  return objects.slice(0, 80).map((o, i) => {
+    let id = o.id && prev.some((p) => p.id === o.id) ? o.id : `${slug(o.name)}-${i}`;
+    while (used.has(id)) id = `${id}x`;
+    used.add(id);
+    const clampS = (v: number) => Math.min(60, Math.max(0.02, Math.abs(v)));
+    return {
+      id,
+      name: o.name,
+      shape: o.shape,
+      position: [r2(o.x), r2(Math.max(0, o.y)), r2(o.z)],
+      rotation: [0, r2(o.rotY), 0],
+      scale: [clampS(o.sx), clampS(o.sy), clampS(o.sz)],
+      color: hex(o.color, "#cbd5e1"),
+      animated: o.animated,
+      description: o.description,
+    };
+  });
+}
+
+export function mapEnvironment(ai: EnvironmentAI, env: Environment): Environment {
+  return {
+    ...env,
+    description: ai.description || env.description,
+    mood: ai.mood,
+    lighting: ai.lighting,
+    prompt: ai.prompt,
+    size: [Math.min(60, Math.max(3, ai.width)), Math.min(60, Math.max(3, ai.depth))],
+    floorColor: hex(ai.floorColor, env.floorColor),
+    skyColor: hex(ai.skyColor, env.skyColor),
+    objects: mapObjects(ai.objects, env.objects),
+  };
+}
+
+/**
+ * Merge the AI's blocking/camera pass over the deterministic timeline (which already holds
+ * dialogue, scene and ambience lanes taken straight from the script).
+ */
+export function mapTimeline(ai: TimelineAI, project: Pick<Project, "script" | "characters" | "environments">): Timeline {
+  const base = buildTimeline(project);
+  const subjects = new Set([...project.characters.map((c) => c.id), ...project.environments.flatMap((e) => e.objects.map((o) => o.id))]);
+  const trackFor = (subject: string) => {
+    let t = base.tracks.find((x) => x.refId === subject && (x.group === "character" || x.group === "object"));
+    if (!t) {
+      const obj = project.environments.flatMap((e) => e.objects).find((o) => o.id === subject);
+      t = { id: `t-${subject}`, group: "object", label: obj?.name ?? subject, refId: subject, color: TRACK_COLORS.object };
+      base.tracks.splice(base.tracks.findIndex((x) => x.group === "audio"), 0, t);
+    }
+    return t;
+  };
+  let shotNo = 0;
+  let n = 0;
+  for (const b of ai.beats) {
+    const beat = base.beats[b.beatIndex];
+    if (!beat) continue;
+    const inBeat = (s: number, e: number) => ({ start: Math.max(beat.start, r2(s)), end: Math.min(beat.end, Math.max(r2(s) + 0.3, r2(e))) });
+    if (b.marks.length) {
+      beat.marks = {};
+      for (const m of b.marks) if (subjects.has(m.subject)) beat.marks[m.subject] = { x: r2(m.x), z: r2(m.z), facing: r2(m.facing) };
+    }
+    if (b.actions.length) {
+      base.clips = base.clips.filter((c) => !(c.kind === "action" && c.start >= beat.start && c.start < beat.end));
+      for (const a of b.actions) {
+        if (!subjects.has(a.subject)) continue;
+        base.clips.push({
+          id: `ai-a${++n}`,
+          kind: "action",
+          trackId: trackFor(a.subject).id,
+          ...inBeat(a.start, a.end),
+          label: a.label,
+          subjectId: a.subject,
+          motion: a.motion,
+          pose: a.pose,
+          sound: a.sound,
+          pathNote: a.pathNote,
+          motionNote: a.motionNote,
+          path: a.path.slice(0, 24).map((p) => ({ x: r2(p.x), z: r2(p.z) })),
+          facing: a.facing ?? undefined,
+        } satisfies ActionClip);
+      }
+    }
+    if (b.shots.length) {
+      base.clips = base.clips.filter((c) => !(c.kind === "shot" && c.start >= beat.start && c.start < beat.end));
+      for (const s of b.shots) {
+        const focusIds = s.focus.subjects.filter((x) => subjects.has(x));
+        if (!focusIds.length) continue;
+        const endIds = s.endFocus?.subjects.filter((x) => subjects.has(x)) ?? [];
+        base.clips.push({
+          id: `ai-s${++n}`,
+          kind: "shot",
+          trackId: "t-cam",
+          ...inBeat(s.start, s.end),
+          label: CAMERA_PRESETS[s.camera].name,
+          shotId: "",
+          params: {
+            camera: s.camera,
+            focus: { subjectIds: focusIds, part: s.focus.part },
+            size: s.size,
+            angle: s.angle,
+            height: s.height,
+            frame: s.frame,
+            motion: s.motion,
+            motionAmount: Math.min(1, Math.max(0, s.motionAmount)),
+            endFocus: endIds.length && s.endFocus ? { subjectIds: endIds, part: s.endFocus.part } : undefined,
+            anchorId: s.anchor && subjects.has(s.anchor) ? s.anchor : undefined,
+            shoulder: s.shoulder,
+          },
+        } satisfies ShotClip);
+      }
+    }
+    for (const fx of b.sfx) base.clips.push({ id: `ai-fx${++n}`, kind: "sfx", trackId: "t-sfx", ...inBeat(fx.start, fx.end), label: fx.text.slice(0, 40), text: fx.text } satisfies SoundClip);
+  }
+  base.clips
+    .filter((c): c is ShotClip => c.kind === "shot")
+    .sort((a, b) => a.start - b.start)
+    .forEach((s) => (s.shotId = `S${String(++shotNo).padStart(2, "0")}`));
+  return base;
+}

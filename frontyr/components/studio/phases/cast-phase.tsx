@@ -1,0 +1,337 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useState } from "react";
+import { Copy, ImagePlus, Loader2, Palette, Sparkles, Wand2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge, Chip, Segmented } from "@/components/ui/chip";
+import { Input, Label, Textarea } from "@/components/ui/input";
+import { Sheet } from "@/components/ui/sheet";
+import { toast } from "@/components/ui/toast";
+import { api } from "@/lib/api";
+import { useProjects } from "@/lib/store";
+import { ACTION_MOTIONS, BLOCKOUT_KINDS, type ActionMotion, type Character, type Project } from "@/lib/types";
+import { BlockoutGlyph } from "../blockout-glyph";
+
+const CharacterPreview = dynamic(() => import("@/components/three/character-preview"), { ssr: false, loading: () => <div className="size-full animate-pulse bg-brand-50" /> });
+
+function scriptText(p: Project) {
+  return p.script
+    .map((b) => `## ${b.title}\n${b.scenes.flatMap((s) => s.blocks.map((x) => (x.kind === "dialogue" ? `${x.characterIds.join("+")} (${x.delivery}): ${x.text}` : x.text))).join("\n")}`)
+    .join("\n\n")
+    .slice(0, 38000);
+}
+
+/** Offline: fill the sheet fields from what the script already tells us. */
+function offlineCast(p: Project): Pick<Project, "style" | "characters"> {
+  const style = p.style.prompt
+    ? p.style
+    : { name: "Bright toy-box 3D", look: "Stylised 3D animation, rounded toy-like shapes, saturated colours.", palette: ["#7ab82b", "#3ba7f5", "#ff7a59", "#ffb020", "#f8fafc"], lighting: "Warm key, cool fill, soft shadows.", lens: "24mm wides, 35–50mm coverage.", references: "Feature-animation shorts.", prompt: "Stylised 3D animated short, soft rounded toy-like characters, saturated palette, soft global illumination, gentle depth of field." };
+  return {
+    style,
+    characters: p.characters.map((c) => ({
+      ...c,
+      appearance: c.appearance || c.description,
+      personality: c.personality || "Defined by their actions in the script.",
+      want: c.want || "What they chase on screen.",
+      need: c.need || "What they learn by the end.",
+      flaw: c.flaw || "What gets in their way.",
+      arc: c.arc || "How they change across the beats.",
+      voice: c.voice || "Natural, expressive.",
+      prompt: c.prompt || c.description,
+    })),
+  };
+}
+
+export function CastPhase({ project }: { project: Project }) {
+  const update = useProjects((s) => s.update);
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const generated = !!project.style.prompt && project.characters.every((c) => c.want);
+
+  const generate = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ offline: boolean; data: Pick<Project, "style" | "characters"> | null }>("/api/ai/cast", {
+        type: project.type,
+        story: { logline: project.story.logline, premise: project.story.premise, tone: project.story.tone },
+        characters: project.characters,
+        scriptText: scriptText(project),
+      });
+      const data = r.data ?? offlineCast(project);
+      update(project.id, (d) => {
+        d.style = data.style;
+        d.characters = data.characters;
+      });
+      toast(r.offline ? "Cast filled from the script (offline)." : "Style and cast designed.", "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not design the cast", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selected = project.characters.find((c) => c.id === open);
+
+  return (
+    <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+      {!generated ? (
+        <div className="mb-4 rounded-[24px] bg-brand-gradient p-5 text-white shadow-card">
+          <p className="text-lg font-extrabold">Design the look and the cast</p>
+          <p className="mt-1 text-sm text-white/90">Frontyr reads the approved script and writes a style guide plus a sheet for every character — want, need, flaw, voice and a block-out body.</p>
+          <Button variant="secondary" className="mt-4 w-full" onClick={generate} disabled={busy}>
+            {busy ? <Loader2 className="animate-spin" /> : <Wand2 />} {busy ? "Designing…" : "Generate style & cast"}
+          </Button>
+        </div>
+      ) : null}
+
+      {/* Style card */}
+      <button onClick={() => setStyleOpen(true)} className="block w-full overflow-hidden rounded-[24px] bg-white text-left shadow-sm transition active:scale-[0.99]">
+        <div className="relative h-28" style={{ background: project.style.imageUrl ? undefined : `linear-gradient(120deg, ${(project.style.palette.length ? project.style.palette : ["#b4e05a", "#7ab82b", "#3ba7f5"]).join(", ")})` }}>
+          {project.style.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={project.style.imageUrl} alt="" className="size-full object-cover" />
+          ) : null}
+          <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/85 px-2.5 py-1 text-[11px] font-bold text-brand-800 backdrop-blur">
+            <Palette className="size-3.5" /> Story style
+          </span>
+        </div>
+        <div className="p-4">
+          <p className="text-[15px] font-bold">{project.style.name || "Style not set yet"}</p>
+          <p className="mt-0.5 line-clamp-2 text-[13px] text-muted-foreground">{project.style.look || "Generate the cast to get a style guide."}</p>
+          <div className="mt-2 flex gap-1">
+            {project.style.palette.map((c) => (
+              <span key={c} className="size-5 rounded-full ring-2 ring-white" style={{ background: c }} />
+            ))}
+          </div>
+        </div>
+      </button>
+
+      {/* Cast carousel */}
+      <h2 className="mb-2 mt-5 px-1 text-[13px] font-extrabold uppercase tracking-wider text-brand-700">Cast · {project.characters.length}</h2>
+      <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2">
+        {project.characters.map((c) => (
+          <button key={c.id} onClick={() => setOpen(c.id)} className="w-[72%] max-w-[300px] shrink-0 snap-center overflow-hidden rounded-[26px] bg-white text-left shadow-card transition active:scale-[0.98]">
+            <div className="relative grid h-52 place-items-center" style={{ background: `linear-gradient(160deg, ${c.color}33, ${c.color}88)` }}>
+              {c.imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={c.imageUrl} alt={c.name} className="size-full object-cover" />
+              ) : (
+                <BlockoutGlyph b={c.blockout} className="h-44" />
+              )}
+              <span className="absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white" style={{ background: c.color }}>
+                {c.blockout.kind} · {c.blockout.height.toFixed(2)} m
+              </span>
+            </div>
+            <div className="p-4">
+              <p className="text-lg font-extrabold leading-tight">{c.name}</p>
+              <p className="text-xs font-semibold" style={{ color: c.color }}>
+                {c.role}
+              </p>
+              <p className="mt-1.5 line-clamp-3 text-[13px] leading-snug text-muted-foreground">{c.description}</p>
+              {c.want ? (
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11.5px]">
+                  <span className="rounded-xl bg-coral/10 p-2 text-coral">
+                    <b className="block text-[10px] uppercase tracking-wide">Want</b>
+                    <span className="line-clamp-2 text-foreground/80">{c.want}</span>
+                  </span>
+                  <span className="rounded-xl bg-sky/10 p-2 text-sky">
+                    <b className="block text-[10px] uppercase tracking-wide">Need</b>
+                    <span className="line-clamp-2 text-foreground/80">{c.need}</span>
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {generated ? (
+        <Button variant="soft" className="mt-4 w-full" onClick={generate} disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} Regenerate style & cast
+        </Button>
+      ) : null}
+
+      {selected ? <CharacterSheet project={project} c={selected} onClose={() => setOpen(null)} /> : null}
+      <StyleSheet project={project} open={styleOpen} onClose={() => setStyleOpen(false)} />
+    </div>
+  );
+}
+
+function CopyBox({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="rounded-2xl bg-[#16210c] p-3 text-[12.5px] leading-relaxed text-brand-100">
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-[10px] font-bold uppercase tracking-widest text-brand-300">{label}</span>
+        <button className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-200" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Copied"))}>
+          <Copy className="size-3" /> Copy
+        </button>
+      </div>
+      <p className="font-mono">{text || "—"}</p>
+    </div>
+  );
+}
+
+function CharacterSheet({ project, c, onClose }: { project: Project; c: Character; onClose: () => void }) {
+  const update = useProjects((s) => s.update);
+  const [motion, setMotion] = useState<ActionMotion>("idle");
+  const [imgBusy, setImgBusy] = useState(false);
+  const set = (fn: (x: Character) => void) => update(project.id, (d) => fn(d.characters.find((x) => x.id === c.id)!));
+
+  const genImage = async () => {
+    setImgBusy(true);
+    try {
+      const r = await api<{ url: string; offline: boolean }>("/api/ai/image", { kind: "character", title: c.name, prompt: `${c.prompt}. ${c.appearance}`, style: project.style.prompt || project.style.look, aspect: "landscape" });
+      set((x) => void (x.imageUrl = r.url));
+      if (r.offline) toast("Placeholder sheet (offline). Add an OpenAI key for real character sheets.");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Image failed", "error");
+    } finally {
+      setImgBusy(false);
+    }
+  };
+
+  const field = (k: "description" | "appearance" | "personality" | "want" | "need" | "flaw" | "arc" | "voice", label: string, tint: string) => (
+    <div className="rounded-2xl p-3" style={{ background: `${tint}12` }}>
+      <Label style={{ color: tint }}>{label}</Label>
+      <Textarea rows={2} className="min-h-0 border-0 bg-transparent p-0 focus:ring-0" value={c[k]} onChange={(e) => set((x) => void (x[k] = e.target.value))} />
+    </div>
+  );
+
+  return (
+    <Sheet open onClose={onClose} title={<span style={{ color: c.color }}>{c.name}</span>} className="max-h-[94dvh]">
+      <div className="space-y-4 pb-3">
+        <div className="relative -mx-1 h-64 overflow-hidden rounded-[22px] bg-brand-50">
+          <CharacterPreview blockout={c.blockout} motion={motion} />
+          <div className="no-scrollbar absolute inset-x-2 bottom-2 flex gap-1 overflow-x-auto">
+            {ACTION_MOTIONS.slice(0, 9).map((m) => (
+              <Chip key={m} active={motion === m} color={c.color} onClick={() => setMotion(m)} className="bg-white/90 capitalize backdrop-blur">
+                {m}
+              </Chip>
+            ))}
+          </div>
+          <Badge className="absolute left-3 top-3 bg-white/90" color={c.color}>
+            Block-out model
+          </Badge>
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <Label className="mb-0">Character sheet</Label>
+            <Button size="sm" variant="soft" onClick={genImage} disabled={imgBusy}>
+              {imgBusy ? <Loader2 className="animate-spin" /> : <ImagePlus />} {c.imageUrl ? "Regenerate" : "Generate sheet"}
+            </Button>
+          </div>
+          {c.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={c.imageUrl} alt={`${c.name} character sheet`} className="w-full rounded-2xl" />
+          ) : (
+            <p className="rounded-2xl border-2 border-dashed border-border p-4 text-center text-xs text-muted-foreground">Front, three-quarter and side views, generated from the prompt below.</p>
+          )}
+        </div>
+
+        <div>
+          <Label>Role</Label>
+          <Input value={c.role} onChange={(e) => set((x) => void (x.role = e.target.value))} />
+        </div>
+        {field("description", "Description", "#64748b")}
+        {field("appearance", "Appearance", "#f25ca2")}
+        {field("personality", "Personality", "#8b6cf6")}
+        <div className="grid grid-cols-2 gap-2">
+          {field("want", "Want", "#ff7a59")}
+          {field("need", "Need", "#3ba7f5")}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {field("flaw", "Flaw", "#ef4444")}
+          {field("arc", "Arc", "#16b8a6")}
+        </div>
+        {field("voice", "Voice (acting direction for TTS)", "#ffb020")}
+        <div>
+          <Label>Visual prompt</Label>
+          <Textarea rows={3} value={c.prompt} onChange={(e) => set((x) => void (x.prompt = e.target.value))} />
+        </div>
+        <CopyBox label="Used in every render prompt" text={`${c.name}: ${c.prompt}`} />
+
+        <div className="space-y-2 rounded-[22px] bg-muted p-3">
+          <p className="text-sm font-bold">Block-out body</p>
+          <p className="text-xs text-muted-foreground">Simple shapes stand in for the final model. Swap in a rigged GLB or mocap later — the timeline and cameras don&apos;t change.</p>
+          <Segmented value={c.blockout.kind} onChange={(v) => set((x) => void (x.blockout.kind = v))} options={BLOCKOUT_KINDS.map((k) => ({ value: k, label: k }))} />
+          <Segmented value={c.blockout.build} onChange={(v) => set((x) => void (x.blockout.build = v))} options={(["slim", "average", "stocky"] as const).map((k) => ({ value: k, label: k }))} />
+          <div className="grid grid-cols-2 gap-2">
+            <Segmented value={c.blockout.head} onChange={(v) => set((x) => void (x.blockout.head = v))} options={(["sphere", "box", "capsule"] as const).map((k) => ({ value: k, label: k }))} />
+            <Segmented value={c.blockout.body} onChange={(v) => set((x) => void (x.blockout.body = v))} options={(["box", "capsule", "cylinder"] as const).map((k) => ({ value: k, label: k }))} />
+          </div>
+          <label className="flex items-center gap-3 text-xs font-semibold">
+            Height {c.blockout.height.toFixed(2)} m
+            <input type="range" min={0.4} max={2.6} step={0.05} value={c.blockout.height} onChange={(e) => set((x) => void (x.blockout.height = Number(e.target.value)))} className="flex-1 accent-[var(--brand-500)]" />
+          </label>
+          <div className="flex items-center gap-3 text-xs font-semibold">
+            <label className="flex items-center gap-2">
+              Main <input type="color" value={c.blockout.color} onChange={(e) => set((x) => void (x.blockout.color = e.target.value))} className="size-8 rounded-lg" />
+            </label>
+            <label className="flex items-center gap-2">
+              Accent <input type="color" value={c.blockout.accent} onChange={(e) => set((x) => void (x.blockout.accent = e.target.value))} className="size-8 rounded-lg" />
+            </label>
+            <label className="flex items-center gap-2">
+              Eyes <input type="number" min={0} max={5} value={c.blockout.eyes} onChange={(e) => set((x) => void (x.blockout.eyes = Number(e.target.value)))} className="h-8 w-14 rounded-lg border border-border px-2" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+function StyleSheet({ project, open, onClose }: { project: Project; open: boolean; onClose: () => void }) {
+  const update = useProjects((s) => s.update);
+  const [busy, setBusy] = useState(false);
+  const s = project.style;
+  const set = (k: "name" | "look" | "lighting" | "lens" | "references" | "prompt", v: string) => update(project.id, (d) => void (d.style[k] = v));
+  const gen = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ url: string }>("/api/ai/image", { kind: "style", title: s.name || project.title, prompt: s.look || project.story.logline, style: s.prompt, aspect: project.aspect === "9:16" || project.aspect === "4:5" ? "portrait" : "landscape" });
+      update(project.id, (d) => void (d.style.imageUrl = r.url));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Image failed", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet open={open} onClose={onClose} title="Story style">
+      <div className="space-y-3 pb-3">
+        <Button variant="soft" className="w-full" onClick={gen} disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" /> : <ImagePlus />} Generate style frame
+        </Button>
+        <div>
+          <Label>Name</Label>
+          <Input value={s.name} onChange={(e) => set("name", e.target.value)} />
+        </div>
+        {(["look", "lighting", "lens", "references"] as const).map((k) => (
+          <div key={k}>
+            <Label>{k}</Label>
+            <Textarea rows={2} value={s[k]} onChange={(e) => set(k, e.target.value)} />
+          </div>
+        ))}
+        <div>
+          <Label>Palette</Label>
+          <div className="flex flex-wrap gap-2">
+            {s.palette.map((c, i) => (
+              <input key={i} type="color" value={c} onChange={(e) => update(project.id, (d) => void (d.style.palette[i] = e.target.value))} className="size-9 rounded-xl" />
+            ))}
+            <Button size="iconSm" variant="soft" onClick={() => update(project.id, (d) => void d.style.palette.push("#7ab82b"))} aria-label="Add colour">
+              +
+            </Button>
+          </div>
+        </div>
+        <div>
+          <Label>Style prompt</Label>
+          <Textarea rows={4} value={s.prompt} onChange={(e) => set("prompt", e.target.value)} />
+        </div>
+        <CopyBox label="Prepended to every render prompt" text={s.prompt} />
+      </div>
+    </Sheet>
+  );
+}
