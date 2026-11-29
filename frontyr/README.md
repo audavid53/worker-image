@@ -12,27 +12,32 @@ A green rail on the left (collapsed: vertical labels with a notch on the active 
 
 | Stage | What you do | Where in code |
 |---|---|---|
-| **1 · Script** | Story setup and outline, then one story beat at a time with ◀ ▶ (or swipe). Only action lines and dialogue (speaker in their colour, the action in parentheses, the line). No timestamps on the page; timing lives in the data. | `components/studio/phases/script-phase.tsx` |
-| **2 · Style & cast** | Style card plus a character carousel. Every card has an **Image ⇄ 3D** pill. Sheets: attach a reference, generate, regenerate from image; want / need / flaw / arc / voice; block-out body. | `phases/cast-phase.tsx`, `components/studio/media-card.tsx` |
+| **1 · Script** | Story setup and outline, then one story beat at a time with ◀ ▶ (or swipe). Action lines (with a clapper icon) and dialogue in a curved bracket of the speaker's colour: the name, the action in parentheses, then the line with a speech icon. No timestamps on the page; timing lives in the data. | `components/studio/phases/script-phase.tsx` |
+| **2 · Style & cast** | Style card plus a character carousel. Every card has an **Image ⇄ 3D** pill. Sheets: attach a reference; **Generate** / **From image** open the prompt with the image models (free Pollinations, Nano Banana, GPT Image); want / need / flaw / arc / voice; the body (rigged library body or block-out); a Tripo 3D model, which can be rigged. | `phases/cast-phase.tsx`, `components/studio/media-card.tsx` |
 | **3 · Sets** | Image ⇄ 3D viewport. In 3D: pivot gizmos, axis navigator, view presets. The toolbar switches to object tools (colour, rename, to floor, animate, duplicate, delete) on selection. Refine by prompt; the vision check compares against the attached reference or the concept image. | `phases/environment-phase.tsx` |
-| **4 · Direct** | ◀ beat ▶ at the top. Character / Scene / Audio / Camera tabs, "+" beside every track name. Action tools: Edit, Path (translucent tube; draw, drag, or AI), Motion, Pose, Facing, Mocap, Split, Duplicate, Delete. The Camera tab overlays the five live camera squares on the preview; shot tools: Edit, Focus, Position, Frame, Motion. | `phases/timeline-phase.tsx`, `components/studio/timeline/*` |
-| **5 · Render** | The whole film on one timeline: video lane (sequences ≤ 10/15/30 s, previz until generated), text overlays, music. Per sequence: **Generate** (Seedance / MiniMax via your aggregator, sending the prompt, a captured 3D previz video plus first frame, and character, set and style references), Prompt, Capture previz, Replace (upload). **Export** records the edit, titles and music to MP4/WebM in the browser. | `phases/render-phase.tsx`, `components/studio/render/*` |
+| **4 · Direct** | ◀ beat ▶ at the top. Character (cast) / Scene (props and objects) / Audio / Camera tabs, "+" beside every track name. The playhead moves with time and can be dragged; − / + zoom the timeline; tapping empty lane space deselects. **Add character / Add object**: from the cast or set, the rigged body or prop library, a block-out from a few words, or Tripo. Selecting never switches the view; the selected subject gets a translucent move/turn gizmo. Action tools: Edit, **Path** (draw, drag or AI, plus two key lanes: *action* splits the clip into sections with their own motion and pose, *speed* splits the path into sections with their own pace, drawn as a speed graph), Motion, Pose, Facing, **Animate** (UniMate / Blender on RunPod, or an uploaded GLB), Split, Duplicate, Delete. Camera: one lane per camera, C1–C6; **C6 Free** flies its own path with focus keys and speed keys. Audio: **Generate** makes every line of the beat in each character's ElevenLabs voice, plus the sound effects. | `phases/timeline-phase.tsx`, `components/studio/timeline/*` |
+| **5 · Render** | The whole film on one timeline: video lane (sequences ≤ 10/15/30 s, previz until generated), text overlays, music. Per sequence: **Generate** (MiniMax H3 direct, or Seedance, H3 Lite, Gemini Omni, Kling and H3 Reference on Replicate, sending the prompt, a captured 3D previz video plus first frame, and character, set and style references), Prompt, Capture previz, Replace (upload). **Export** records the edit, titles and music to MP4/WebM in the browser. **Prompt pack** downloads a ZIP: every sequence's prompt for each video model, the shots, a shot list, references, the script and the plan. | `phases/render-phase.tsx`, `components/studio/render/*` |
 
 ### The camera system (`lib/camera.ts`)
 
-Five cameras are always rolling and all point at a shared **focus** (a subject, a group, or a part: full / upper / face / hands / feet). Change the focus and every camera snaps to it.
+Six cameras are always rolling and point at a shared **focus** (a subject, a group, or a part: full / upper / face / hands / feet). Change the focus and every camera snaps to it.
 
 - **C1 Wide, C2 Medium, C3 Close-up** orbit on a sphere around the focus. Zoom sets the radius; angle and height pick the point on the sphere; frame puts the subject on a third.
 - **C4 POV** is locked to a character's eyes and can only re-aim.
 - **C5 Over-the-shoulder** is locked behind an anchor's shoulder; its distance comes from where the focus stands.
 - **Motion** (dolly, truck, pan, tilt, crane, arc, dolly-zoom, handheld) runs over the shot, and an optional **second focus** re-frames the shot from one subject to another.
+- **C6 Free** flies its own path (`params.path`, x/y/z). Focus keys (`focusKeys` / `focusSections`) re-aim it, blending at each key, and speed keys (`timing`) pace it along the path.
 - Each camera only offers the parameters it allows (for example, C4 has no zoom or position).
 
 `describeCamera()` turns any shot into a sentence, which is what the render prompt uses. `blockingWords()` projects every character through the shot camera to say where they sit in frame ("Chase: frame left, mid-ground, turned to frame right").
 
-### Block-outs and mocap
+### Bodies, keys and generated motion
 
-Characters are mannequins built from boxes, capsules and spheres in a joint hierarchy. Actions are separate playable clips (motion + end pose + path). Each action has an optional `clipUrl` for a GLB from UniMate or Blender, or a mocap clip, so a rigged model can replace the procedural motion later without touching the timeline or the cameras. The RunPod/UniMate/Blender workers in `../aesyr-studio-v2/workers` are the intended back end for that.
+People use the rigged base bodies shared with Aesyr Studio (`public/characters/base-{regular,female,strong,big}.glb`, `components/three/rigged.tsx`). They are posed by the same action rig as the block-out mannequin: each joint's rotation is applied in character space over the bone's rest pose, after turning the library's A-pose limbs to hang down, so colours, height and build stay customisable. Robots, creatures and props keep the primitive block-out (`components/three/mannequin.tsx`); a Tripo model replaces either.
+
+Actions are clips (motion + pose + path). `motionKeys` / `sections` and `timing` (`lib/keys.ts`) split a clip into motion sections and speed sections. An action's `clipUrl` (from **Animate**: UniMate for rigged bodies, Blender recipes for object models, both on the RunPod workers in `../aesyr-studio-v2/workers`, or an uploaded GLB) plays instead of the built-in motion without touching the timeline or the cameras.
+
+The library bodies' licence was not in the archive they came from: confirm it allows shipping them before a public launch.
 
 ## Run it locally
 
@@ -55,8 +60,8 @@ There's a fully directed **Lab Short** sample in *My projects*, built from the r
 
 1. Import the repo into Vercel and set **Root Directory = `frontyr`** (the framework is detected automatically).
 2. Add the variables from `.env.example`. At minimum: `APP_URL`, `AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OPENAI_API_KEY`.
-3. Add **Neon Postgres** and **Upstash Redis** from the Vercel Marketplace (they inject `DATABASE_URL` and `UPSTASH_*`), then run `psql "$DATABASE_URL" -f db/schema.sql` once.
-4. Create a **Cloudflare R2** bucket with public access (or a custom domain) and set the `R2_*` and `NEXT_PUBLIC_MEDIA_HOST` variables.
+3. **Supabase** (project *Frontyr ai*): apply `supabase/migrations/*.sql` once (Supabase SQL editor, `supabase db push`, or the Supabase connector). It creates the tables, the credit, payment and rate-limit functions and the private `frontyr-media` bucket. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY`.
+4. Optional providers: `MINIMAX_API_KEY` and/or `REPLICATE_API_TOKEN` for video and Nano Banana images, `PAYSTACK_SECRET_KEY` for top-ups (Paystack webhook: `https://<your-domain>/api/billing/webhook`).
 5. In Google Cloud Console, add `https://<your-domain>/api/auth/callback/google` as an authorized redirect URI.
 
 AI routes declare `maxDuration = 300` because script and timeline generation with a reasoning model can take a minute or more. Check that your Vercel plan allows functions to run that long.
@@ -65,19 +70,19 @@ AI routes declare `maxDuration = 300` because script and timeline generation wit
 
 - **Auth:** Google OAuth 2.0 with PKCE and state (`arctic`), then an HS256-signed, httpOnly, SameSite=Lax session cookie (`jose`). `proxy.ts` gates `/studio/*`; every API route checks the session itself. Post-login redirects only accept same-site paths.
 - **AI:** every call is server-side (the key never reaches the browser), uses strict JSON-schema Structured Outputs validated by Zod, and its output is clamped and sanitised before it touches a project (`lib/ai/map.ts`). Inputs are size-limited and validated.
-- **Abuse and cost:** a per-user burst limit (20/min) and a daily AI budget (`AI_DAILY_LIMIT`, weighted: images cost 5, scripts 3) via Upstash. Also put a hard monthly cap on the OpenAI project key.
-- **Data:** IndexedDB holds the working copy on the device (works offline, instant edits). With `DATABASE_URL` set, Google users sync each project as one `jsonb` row, debounced. Writes are scoped `where user_id = $me`, so one user can't overwrite another's project.
-- **Media:** the browser uploads straight to R2 through 10-minute presigned URLs. Allowed types are images, audio, video and GLB, up to 200 MB.
+- **Abuse and cost:** a per-user burst limit (20/min) and a daily AI budget (`AI_DAILY_LIMIT`, weighted: images cost 5, scripts 3), kept in Supabase (`fy_rate_limit`). Also put a hard monthly cap on the OpenAI project key.
+- **Data:** IndexedDB holds the working copy on the device (works offline, instant edits). With Supabase set, Google users sync each project as one `jsonb` row, debounced. `fy_save_project` refuses to overwrite an id that belongs to someone else. Every table has RLS on with no policies and every function is revoked from `anon`/`authenticated`, so only the server's secret key can reach them.
+- **Media:** the browser uploads straight to a private Supabase Storage bucket through signed upload URLs; `/media/...` checks the session and redirects to a 15-minute signed link. Allowed types are images, audio, video and GLB, up to 50 MB.
 - **Headers:** CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` and `Permissions-Policy` are set in `next.config.ts`.
 
 ### Credits and video generation
 
-- **Credits** (`lib/server/credits.ts`): every paid action has a price. Text calls cost 1–2, images 4, voices 1, video 4–5 per second by model. Credits are charged up front with one conditional `UPDATE … WHERE balance >= n`, so concurrent requests can't overspend. They are refunded automatically if the call fails, or if a video job fails later (once, tracked on the job). Every change goes into `credit_ledger`. New Google accounts get `SIGNUP_CREDITS`. Selling top-ups means a Stripe webhook that calls `refund()` (a credit) with a reason.
-- **Video** (`lib/server/video.ts`): one adapter for the aggregator. Submit → job id → the client polls `/api/video/jobs/:id` every 6 s, the server polls the provider, and finished videos are copied into R2 because provider links expire. Field names are isolated in three small functions, so you only adapt those to your API's docs.
+- **Credits** (`lib/server/credits.ts`): every paid action has a price. Text calls cost 1–2, GPT Image 4, Nano Banana 3, the free Pollinations model 0, voices 1, video 4–12 per second by model. Credits are charged up front in `fy_charge` (one conditional `UPDATE … WHERE balance >= n`), so concurrent requests can't overspend. They are refunded automatically if the call fails, or if a video job fails later (once, `fy_refund_job`). Every change goes into `credit_ledger`. New Google accounts get `SIGNUP_CREDITS`. Top-ups are Paystack checkouts (`lib/server/billing.ts`), granted once per reference by the signed webhook or the return page, and only if the paid amount matches.
+- **Video** (`lib/server/video.ts`): MiniMax direct and Replicate, ported from Aesyr Studio. The model catalogue is `lib/video-options.ts`, the per-model request body `lib/video-input.ts`. Clips are 4–15 s. A job is completed by a signed provider webhook or the client's poll (every 6 s), and the MP4 is copied into Supabase Storage because provider links expire. A paid submission is never retried: if it can't be confirmed the job becomes `needs_review` and keeps its credits until someone checks the provider dashboard.
 
 ### Capacity (1,000+ users)
 
-The app is stateless serverless with no connection pool (Neon uses HTTP), and most editing is client-side, so 1,000 concurrent users costs very little to host. The real limits are OpenAI throughput and spend:
+The app is stateless serverless with no connection pool (Supabase is reached over HTTPS), and most editing is client-side, so 1,000 concurrent users costs very little to host. The real limits are OpenAI throughput and spend:
 
 - Raise your OpenAI usage tier.
 - Keep the daily budget on.
@@ -92,7 +97,7 @@ components/studio/      rail, workspace, tool dock, media card, the five phases,
 components/three/       mannequin (block-out rig), primitives, stage, environment editor
 lib/                    types, camera, scene-state, build-timeline, render, timeline-ops, store, sync
 lib/ai/                 OpenAI client, schemas, prompts, mappers, offline fallbacks
-lib/server/             env, session, http (auth + rate limit wrapper), db, storage, google
-db/schema.sql           Postgres schema
+lib/server/             env, session, http (auth + rate limit wrapper), supabase, db, storage, credits, providers, video, images, billing, google
+supabase/migrations/    Postgres schema, functions and the private media bucket
 tests/                  vitest
 ```

@@ -14,6 +14,9 @@ interface EditorState {
   pathView: PathView;
   drawPath: boolean;
   pxPerSec: number;
+  /** True while the previz is captured for a video model: bodies hold poses, held props hide. */
+  previzRender: boolean;
+  setPrevizRender: (v: boolean) => void;
   setT: (t: number) => void;
   setPlaying: (p: boolean) => void;
   toggleFilter: (f: Filter) => void;
@@ -33,6 +36,8 @@ export const useEditor = create<EditorState>((set) => ({
   pathView: "persp",
   drawPath: false,
   pxPerSec: 60,
+  previzRender: false,
+  setPrevizRender: (previzRender) => set({ previzRender }),
   setT: (t) => set({ t: Math.max(0, t) }),
   setPlaying: (playing) => set({ playing }),
   toggleFilter: (f) => set((s) => ({ filters: { ...s.filters, [f]: !s.filters[f] } })),

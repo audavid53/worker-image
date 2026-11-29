@@ -27,10 +27,10 @@ export async function api<T>(url: string, body?: unknown, method = body === unde
 
 export interface Me {
   user: { id: string; name: string; email?: string; picture?: string; guest?: boolean } | null;
-  features: { google: boolean; ai: boolean; db: boolean; redis: boolean; storage: boolean; guest: boolean };
+  features: { google: boolean; ai: boolean; db: boolean; storage: boolean; video: boolean; replicate: boolean; billing: boolean; guest: boolean };
 }
 
-/** Upload a file: straight to R2 when storage is configured, otherwise kept as a local object URL. */
+/** Upload a file: straight to Supabase Storage when configured, otherwise kept as a local object URL. */
 export async function uploadFile(file: File, kind: "video" | "audio" | "image" | "model"): Promise<{ url: string; local: boolean }> {
   const presign = await api<{ local?: boolean; uploadUrl?: string; publicUrl?: string }>("/api/upload", { contentType: file.type, size: file.size, kind });
   if (presign.local || !presign.uploadUrl) {
@@ -46,7 +46,7 @@ export async function uploadFile(file: File, kind: "video" | "audio" | "image" |
     }
     return { url: URL.createObjectURL(file), local: true };
   }
-  const put = await fetch(presign.uploadUrl, { method: "PUT", body: file, headers: { "content-type": file.type } });
+  const put = await fetch(presign.uploadUrl, { method: "PUT", body: file, headers: { "content-type": file.type, "x-upsert": "false" } });
   if (!put.ok) throw new ApiError(put.status, "Upload failed");
   return { url: presign.publicUrl!, local: false };
 }

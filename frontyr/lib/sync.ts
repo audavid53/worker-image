@@ -1,5 +1,5 @@
 "use client";
-// Cloud sync (only when DATABASE_URL is configured and the user signed in with Google).
+// Cloud sync (only when Supabase is configured and the user signed in with Google).
 // Local IndexedDB is the source of truth while editing; changes are pushed with a debounce.
 import { api } from "./api";
 import { useProjects } from "./store";

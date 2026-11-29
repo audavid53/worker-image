@@ -1,6 +1,7 @@
 // Where every subject is, which way it faces and what it is doing at time t.
 // Pure functions over the Project, shared by the 3D preview, the camera solver and prompt compilation.
-import type { ActionClip, Beat, Character, Mark, PathPoint, Project, SceneObject, ShotClip, Vec3 } from "./types";
+import type { ActionClip, ActionMotion, Beat, Character, HoldPlace, Mark, PathPoint, Pose, Project, SceneObject, ShotClip, Vec3 } from "./types";
+import { motionAt, speedAt, travel } from "./keys";
 import type { SubjectLookup, SubjectState } from "./camera";
 
 export interface SubjectPose extends SubjectState {
@@ -10,6 +11,9 @@ export interface SubjectPose extends SubjectState {
   speed: number; // m/s along path
   action?: ActionClip;
   actionProgress: number; // 0..1 within action
+  /** What the body plays now (the action's section at this moment). */
+  motion: ActionMotion;
+  pose: Pose;
 }
 
 const DEG = Math.PI / 180;
@@ -55,27 +59,37 @@ export function pathLength(points: PathPoint[]): number {
   return l;
 }
 
-/** Point at fraction u (0..1) of arc length along a polyline. */
-export function pointAlong(points: PathPoint[], u: number): { x: number; z: number; heading: number } {
-  if (points.length === 0) return { x: 0, z: 0, heading: 0 };
-  if (points.length === 1) return { ...points[0], heading: 0 };
+/** Heights resolved along a subject path: a point without y keeps the height of the point before. */
+export function resolveHeights(points: PathPoint[], startY = 0): (PathPoint & { y: number })[] {
+  let y = startY;
+  return points.map((p) => ((y = p.y ?? y), { ...p, y }));
+}
+
+/**
+ * Point at fraction u of arc length along a polyline (arc length is measured on the floor; height
+ * follows). Slightly below 0 or above 1 (anticipation, overshoot) extends the end segments.
+ */
+export function pointAlong(points: PathPoint[], u: number): { x: number; y: number; z: number; heading: number } {
+  if (points.length === 0) return { x: 0, y: 0, z: 0, heading: 0 };
+  if (points.length === 1) return { x: points[0].x, y: points[0].y ?? 0, z: points[0].z, heading: 0 };
   const total = pathLength(points);
-  let target = Math.min(1, Math.max(0, u)) * total;
+  const lerp = (a: PathPoint, b: PathPoint, k: number) => ({ x: a.x + (b.x - a.x) * k, y: (a.y ?? 0) + ((b.y ?? a.y ?? 0) - (a.y ?? 0)) * Math.min(1, Math.max(0, k)), z: a.z + (b.z - a.z) * k, heading: Math.atan2(b.x - a.x, b.z - a.z) / DEG });
+  if (u < 0) {
+    const [a, b] = points;
+    const seg = Math.hypot(b.x - a.x, b.z - a.z);
+    return lerp(a, b, seg > 0 ? (u * total) / seg : 0);
+  }
+  let target = u * total;
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1];
     const b = points[i];
     const seg = Math.hypot(b.x - a.x, b.z - a.z);
-    if (target <= seg || i === points.length - 1) {
-      const k = seg > 0 ? Math.min(1, target / seg) : 1;
-      return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, heading: Math.atan2(b.x - a.x, b.z - a.z) / DEG };
-    }
+    if (target <= seg || i === points.length - 1) return lerp(a, b, seg > 0 ? (i === points.length - 1 ? target / seg : Math.min(1, target / seg)) : 1);
     target -= seg;
   }
   const last = points[points.length - 1];
-  return { ...last, heading: 0 };
+  return { x: last.x, y: last.y ?? 0, z: last.z, heading: 0 };
 }
-
-const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
 function defaultMark(project: Project, id: string, beat?: Beat): Mark {
   const chars = project.characters;
@@ -98,8 +112,41 @@ export function subjectHeight(project: Project, id: string): number {
   return 1.7;
 }
 
+const HANDS_FORWARD = new Set<string>(["reach", "take", "place", "push", "sit-reach", "ready", "tinker", "type", "aim", "point", "stop", "stop-hand", "swing", "wag"]);
+const HANDS_OUT = new Set<string>(["arms-out", "plant", "gather", "celebrate"]);
+const HANDS_UP = new Set<string>(["hands-up", "startle", "catch", "hand-to-head"]);
+
+/**
+ * Where a held object rides on its holder, in world space (approximate hand positions by pose).
+ * Returns the point the object's centre sits at, and the holder's facing.
+ */
+export function holdPoint(holder: SubjectPose, at: HoldPlace): { point: Vec3; facing: number } {
+  const H = holder.height;
+  const [x, y, z] = holder.position;
+  const f = holder.facing * DEG;
+  const fwd: Vec3 = [Math.sin(f), 0, Math.cos(f)];
+  const right: Vec3 = [-Math.cos(f), 0, Math.sin(f)];
+  if (at === "on-top") return { point: [x, y + H, z], facing: holder.facing };
+  const key = (k: string) => HANDS_FORWARD.has(k) || HANDS_OUT.has(k) || HANDS_UP.has(k);
+  const look = key(holder.motion) ? holder.motion : holder.pose;
+  const seated = holder.pose === "sit" || holder.pose === "sit-reach" || holder.motion === "sit" || holder.motion === "type";
+  let side = 0.2;
+  let ahead = 0.05;
+  let up = 0.48;
+  if (HANDS_FORWARD.has(look)) [side, ahead, up] = [0.12, 0.32, seated ? 0.5 : 0.72];
+  else if (HANDS_OUT.has(look)) [side, ahead, up] = [0.45, 0.02, 0.78];
+  else if (HANDS_UP.has(look)) [side, ahead, up] = [0.2, 0.15, 0.95];
+  else if (seated) [side, ahead, up] = [0.18, 0.2, 0.42];
+  if (at === "both-hands") [side, ahead, up] = [0, Math.max(ahead, 0.28), Math.min(up, 0.62)];
+  const s = at === "left-hand" ? -side : side;
+  return {
+    point: [x + right[0] * s * H + fwd[0] * ahead * H, y + up * H, z + right[2] * s * H + fwd[2] * ahead * H],
+    facing: holder.facing,
+  };
+}
+
 /** Full state of one subject at time t. */
-export function subjectAt(project: Project, id: string, t: number): SubjectPose | undefined {
+export function subjectAt(project: Project, id: string, t: number, depth = 0): SubjectPose | undefined {
   const beat = beatAt(project, t);
   const isChar = !!findCharacter(project, id);
   const objInfo = isChar ? undefined : findObject(project, id);
@@ -109,7 +156,7 @@ export function subjectAt(project: Project, id: string, t: number): SubjectPose 
   let x = mark.x;
   let z = mark.z;
   let facing = mark.facing;
-  let baseY = objInfo ? objInfo.obj.position[1] - objInfo.obj.scale[1] / 2 : 0;
+  let baseY = mark.y ?? (objInfo ? objInfo.obj.position[1] - objInfo.obj.scale[1] / 2 : 0);
   let moving = false;
   let speed = 0;
   let current: ActionClip | undefined;
@@ -127,21 +174,36 @@ export function subjectAt(project: Project, id: string, t: number): SubjectPose 
       current = a;
       progress = u;
     }
+    // Held: ride on the holder (now, or where it was let go when the clip ended).
+    if (objInfo && a.holder && depth < 3) {
+      const h = subjectAt(project, a.holder.id, Math.min(t, a.end), depth + 1);
+      if (h) {
+        const { point, facing: hf } = holdPoint(h, a.holder.at);
+        const half = a.holder.at === "on-top" ? 0 : objInfo.obj.scale[1] / 2;
+        x = point[0];
+        z = point[2];
+        baseY = Math.max(0, point[1] - half);
+        facing = hf;
+        continue;
+      }
+    }
     // Objects that fall drop to the floor over the first quarter of the action and stay there.
     if (objInfo && a.motion === "fall") baseY = baseY * (1 - Math.min(1, u / 0.25));
     if (a.path.length >= 1) {
-      const pts = [{ x, z }, ...a.path];
+      const pts = resolveHeights([{ x, z }, ...a.path], baseY);
       const travelled = pathLength(pts);
-      const p = pointAlong(pts, easeInOut(u));
+      const p = pointAlong(pts, travel(u, a.timing));
       if (travelled > 0.05) {
         facing = u < 1 ? p.heading : a.facing ?? p.heading;
-        if (t <= a.end && u < 1) {
+        const rel = speedAt(u, a.timing);
+        if (t <= a.end && u < 1 && rel > 0.05) {
           moving = true;
-          speed = travelled / dur;
+          speed = (travelled / dur) * rel;
         }
       }
       x = p.x;
       z = p.z;
+      baseY = p.y;
     }
     if (a.facing !== undefined && (u >= 1 || a.path.length === 0)) {
       // turn to the requested facing over the first half of a static action
@@ -151,9 +213,12 @@ export function subjectAt(project: Project, id: string, t: number): SubjectPose 
     }
   }
 
+  const now = current ? motionAt(current, progress) : { motion: "idle" as ActionMotion, pose: "stand" as Pose };
   return {
     id,
     kind: isChar ? "character" : "object",
+    motion: now.motion,
+    pose: now.pose,
     position: [x, baseY, z] as Vec3,
     height: subjectHeight(project, id),
     facing,

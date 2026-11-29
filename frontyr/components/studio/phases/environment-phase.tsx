@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import {
   ArrowLineDown,
   ArrowsClockwise,
+  Camera,
   CheckCircle,
   Circle,
   Copy,
@@ -30,17 +31,17 @@ import { Badge, Chip } from "@/components/ui/chip";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { EnvironmentEditor, type EditorHandle, type ViewPreset } from "@/components/three/environment-editor";
-import { api } from "@/lib/api";
+import { api, uploadFile } from "@/lib/api";
 import { useProjects } from "@/lib/store";
 import { PRIMITIVES, type Environment, type Primitive, type Project, type SceneObject } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
-import { IMAGE_3D_TABS, ImageView, PillTabs, useImageActions } from "../media-card";
+import { GeneratePanel, IMAGE_3D_TABS, ImageView, PillTabs, useImageActions } from "../media-card";
 
 const SHAPE_ICON: Record<Primitive, typeof Cube> = { box: Cube, cylinder: Cylinder, sphere: Circle, cone: Cube, capsule: Cylinder, plane: Square, torus: Circle };
 const SWATCHES = ["#ffffff", "#e2e8f0", "#94a3b8", "#111827", "#ef4444", "#ff7a59", "#ffb020", "#facc15", "#7ab82b", "#22c55e", "#16b8a6", "#2cc4c0", "#3ba7f5", "#8b6cf6", "#f25ca2", "#b7794b"];
 
-type Panel = "shape" | "objects" | "refine" | "info" | "color" | "name" | "vision" | null;
+type Panel = "shape" | "objects" | "refine" | "info" | "color" | "name" | "vision" | "plate" | null;
 
 function sceneContext(p: Project, envId: string) {
   return p.script
@@ -58,6 +59,11 @@ export function EnvironmentPhase({ project }: { project: Project }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<ViewPreset>("persp");
   const [showCast, setShowCast] = useState(true);
+  // Picture cameras: -1 is the set's main picture, 0.. are the extra views (reverse angles).
+  const [plateIdx, setPlateIdx] = useState(-1);
+  const [overlay, setOverlay] = useState(0.5);
+  const [plateAspect, setPlateAspect] = useState(16 / 9);
+  const plateFile = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState<"gen" | "refine" | "vision" | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
@@ -80,6 +86,8 @@ export function EnvironmentPhase({ project }: { project: Project }) {
   });
   if (!env) return <p className="p-6 text-center text-sm text-muted-foreground">No environments in this script.</p>;
   const obj = env.objects.find((o) => o.id === selected);
+  const activePlate = plateIdx < 0 ? env.plate : env.views?.[plateIdx]?.plate;
+  const activeUrl = plateIdx < 0 ? (env.imageUrl ?? env.refUrl) : env.views?.[plateIdx]?.url;
   const setObj = (id: string, fn: (o: SceneObject) => void) => setEnv((e) => fn(e.objects.find((o) => o.id === id)!));
 
   const runLayout = async (instruction?: string) => {
@@ -106,7 +114,8 @@ export function EnvironmentPhase({ project }: { project: Project }) {
     setBusy("vision");
     try {
       setTab("3d");
-      editor.current?.setView("front");
+      if (env.plate) setPlateIdx(-1);
+      editor.current?.setView(env.plate ? "plate" : "front");
       await new Promise((r) => setTimeout(r, 450));
       const snapshot = editor.current?.snapshot() ?? "";
       const r = await api<{ offline: boolean; data: { score: number | null; notes: string; objects: SceneObject[] } }>("/api/ai/vision", { environment: env, reference, snapshot });
@@ -163,6 +172,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
             { id: "refine", label: "Refine", icon: MagicWand, color: "#8b6cf6", active: panel === "refine", onClick: () => toggle("refine") },
             { id: "vision", label: "Vision check", icon: Scan, color: "#f25ca2", disabled: !!busy, onClick: runVision },
             { id: "objects", label: "Objects", icon: Eye, color: "#3ba7f5", active: panel === "objects", onClick: () => toggle("objects") },
+            { id: "plate", label: "Picture camera", icon: Camera, color: "#0ea5e9", active: panel === "plate", onClick: () => toggle("plate") },
             { id: "scale", label: "Cast scale", icon: PersonSimple, color: "#ff7a59", active: showCast, onClick: () => setShowCast(!showCast) },
             { id: "info", label: "Set info", icon: Info, color: "#64748b", active: panel === "info", onClick: () => toggle("info") },
             {
@@ -194,26 +204,33 @@ export function EnvironmentPhase({ project }: { project: Project }) {
       <div className="relative mx-3 min-h-0 flex-1">
         <div className="relative size-full overflow-hidden rounded-[28px] bg-brand-50 shadow-card">
           {tab === "3d" ? (
-            <EnvironmentEditor
-              ref={editor}
-              env={env}
-              characters={project.characters}
-              selectedId={selected}
-              onSelect={(id) => (setSelected(id), setPanel(null))}
-              onCommit={(id, patch) => setObj(id, (o) => Object.assign(o, patch))}
-              view={view}
-              onViewChange={setView}
-              showCast={showCast}
-            />
+            <div className={cn("relative", view === "plate" && activePlate ? "absolute inset-0 m-auto max-h-full max-w-full" : "size-full")} style={view === "plate" && activePlate ? { aspectRatio: plateAspect } : undefined}>
+              <EnvironmentEditor
+                ref={editor}
+                env={env}
+                characters={project.characters}
+                selectedId={selected}
+                onSelect={(id) => (setSelected(id), setPanel(null))}
+                onCommit={(id, patch) => setObj(id, (o) => Object.assign(o, patch))}
+                view={view}
+                onViewChange={setView}
+                showCast={showCast}
+                plate={activePlate}
+              />
+              {view === "plate" && activeUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element -- user and generated pictures (data:, /media) are not optimisable
+                <img src={activeUrl} alt="" onLoad={(e) => setPlateAspect(e.currentTarget.naturalWidth / Math.max(1, e.currentTarget.naturalHeight))} className="pointer-events-none absolute inset-0 size-full object-fill" style={{ opacity: overlay }} />
+              ) : null}
+            </div>
           ) : (
             <ImageView imageUrl={env.imageUrl} refUrl={env.refUrl} onClearRef={() => setEnv((e) => void (e.refUrl = undefined))} empty="Attach a reference photo, or generate a concept frame of the set." />
           )}
           <PillTabs value={tab} onChange={(v) => (setTab(v), setPanel(null))} options={IMAGE_3D_TABS} className="absolute left-3 top-3" />
           {tab === "3d" ? (
             <div className="absolute right-3 top-3 flex flex-col gap-1">
-              {(["persp", "front", "top", "side"] as const).map((v) => (
+              {(activePlate ? (["persp", "front", "top", "side", "plate"] as const) : (["persp", "front", "top", "side"] as const)).map((v) => (
                 <button key={v} onClick={() => setView(v)} className={cn("h-8 rounded-full px-3 text-[11px] font-extrabold capitalize shadow-sm", view === v ? "bg-[#16210c] text-white" : "bg-white/90 text-foreground")}>
-                  {v === "persp" ? "3D" : v}
+                  {v === "persp" ? "3D" : v === "plate" ? "Picture" : v}
                 </button>
               ))}
             </div>
@@ -237,6 +254,93 @@ export function EnvironmentPhase({ project }: { project: Project }) {
         </div>
 
         {/* Panels slide up over the lower part of the viewport */}
+        <ToolPanel open={!!actions.open} title={actions.open === "regen" ? "Redraw from the image" : "Generate the set image"} tone="#7ab82b" onClose={actions.close} className="max-h-[80%]">
+          <GeneratePanel key={actions.open ?? "closed"} actions={actions} onPromptChange={(p) => setEnv((e) => void (e.prompt = p))} />
+        </ToolPanel>
+        <ToolPanel open={panel === "plate"} title="Picture cameras" tone="#0ea5e9" onClose={() => setPanel(null)} className="max-h-[70%]">
+          <div className="space-y-3">
+            <p className="text-[12px] text-muted-foreground">Match the block-out to each picture of this set: look through the picture&apos;s camera, line the shapes up with the picture on top, and save the camera. Renders send the picture nearest each shot&apos;s camera and tell the model how the perspective changes.</p>
+            <input
+              ref={plateFile}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                  const { url } = await uploadFile(file, "image");
+                  const cam = editor.current?.getCamera() ?? { position: [0, 1.5, 6], target: [0, 1, 0], lens: 24 };
+                  setEnv((x) => void (x.views = [...(x.views ?? []), { id: uid("v"), name: `View ${(x.views?.length ?? 0) + 2}`, url, plate: cam }]));
+                  toast("Picture added. Look through it and save its camera.", "success");
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : "Upload failed", "error");
+                }
+              }}
+            />
+            {[{ i: -1, name: "Main picture", url: env.imageUrl ?? env.refUrl, plate: env.plate }, ...(env.views ?? []).map((v, i) => ({ i, name: v.name, url: v.url, plate: v.plate }))].map((p) => (
+              <div key={p.i} className={cn("flex items-center gap-2 rounded-[18px] p-2", plateIdx === p.i ? "bg-sky-50 ring-2 ring-sky-300" : "bg-muted")}>
+                {p.url ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- user and generated pictures
+                  <img src={p.url} alt="" className="h-12 w-20 shrink-0 rounded-xl object-cover" />
+                ) : (
+                  <span className="grid h-12 w-20 shrink-0 place-items-center rounded-xl bg-white text-[10px] font-bold text-muted-foreground">No picture</span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-extrabold">{p.name}</p>
+                  <p className="text-[10.5px] text-muted-foreground">{p.plate ? `${p.plate.lens} mm · camera at ${p.plate.position.join(", ")}` : "Camera not set"}</p>
+                </div>
+                <Button size="sm" variant="secondary" disabled={!p.plate} onClick={() => (setPlateIdx(p.i), setView("plate"))}>
+                  Look
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const cam = editor.current?.getCamera();
+                    if (!cam) return;
+                    setEnv((x) => {
+                      if (p.i < 0) x.plate = cam;
+                      else if (x.views?.[p.i]) x.views[p.i].plate = cam;
+                    });
+                    setPlateIdx(p.i);
+                    toast("Camera saved from the current view", "success");
+                  }}
+                >
+                  Save view
+                </Button>
+              </div>
+            ))}
+            {view === "plate" ? (
+              <label className="flex items-center gap-3 text-[11px] font-bold text-muted-foreground">
+                Picture on top
+                <input type="range" min={0} max={1} step={0.05} value={overlay} onChange={(e) => setOverlay(Number(e.target.value))} className="flex-1 accent-sky-500" />
+              </label>
+            ) : null}
+            {activePlate ? (
+              <label className="flex items-center gap-3 text-[11px] font-bold text-muted-foreground">
+                Lens (mm)
+                <Input
+                  type="number"
+                  min={10}
+                  max={200}
+                  value={activePlate.lens}
+                  onChange={(e) =>
+                    setEnv((x) => {
+                      const lens = Math.max(10, Math.min(200, Number(e.target.value) || 24));
+                      if (plateIdx < 0 && x.plate) x.plate.lens = lens;
+                      else if (x.views?.[plateIdx]) x.views[plateIdx].plate.lens = lens;
+                    })
+                  }
+                  className="h-9 w-24"
+                />
+              </label>
+            ) : null}
+            <Button variant="secondary" className="w-full" onClick={() => plateFile.current?.click()}>
+              <Plus weight="bold" /> Add another picture of this set
+            </Button>
+          </div>
+        </ToolPanel>
         <ToolPanel open={panel === "shape"} title="Add a shape" onClose={() => setPanel(null)} className="max-h-[60%]">
           <div className="grid grid-cols-4 gap-2">
             {PRIMITIVES.map((s) => {

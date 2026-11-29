@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, CheckCircle, FilmSlate, Coins, Cube, FilmStrip, Lock, Scroll, SidebarSimple, UsersThree, X } from "@phosphor-icons/react";
 import { PHASES, type PhaseId, type Project } from "@/lib/types";
 import { useCredits } from "@/lib/use-credits";
+import { TopUp } from "./top-up";
 import { cn } from "@/lib/utils";
 
 export const STAGE_ICON: Record<PhaseId, typeof Scroll> = { script: Scroll, cast: UsersThree, environment: Cube, timeline: FilmSlate, render: FilmStrip };
@@ -110,12 +111,15 @@ export function Rail({ project, expanded, onExpand, onGo }: { project: Project; 
                 );
               })}
             </ol>
-            <div className="mt-auto flex items-center gap-3 rounded-[20px] bg-white/15 p-3">
-              <Coins weight="fill" className="size-7 text-amber-200" />
-              <span>
-                <span className="block text-lg font-extrabold leading-none">{credits.balance ?? "—"}</span>
-                <span className="text-[11px] text-white/80">credits</span>
-              </span>
+            <div className="mt-auto space-y-2 rounded-[20px] bg-white/15 p-3">
+              <div className="flex items-center gap-3">
+                <Coins weight="fill" className="size-7 text-amber-200" />
+                <span>
+                  <span className="block text-lg font-extrabold leading-none">{credits.balance ?? "—"}</span>
+                  <span className="text-[11px] text-white/80">credits</span>
+                </span>
+              </div>
+              <TopUp />
             </div>
           </div>
           <button className="flex-1 bg-[#16210c]/35 backdrop-blur-[2px]" aria-label="Close" onClick={() => onExpand(false)} />

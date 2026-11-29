@@ -1,9 +1,10 @@
 "use client";
-// Beat-scoped track lanes with a fixed centre playhead (scroll = scrub), like mobile video editors.
-// Each lane name has a "+" to add to that lane. Tap a clip to select it; a selected clip can be
-// dragged (move) or trimmed by its handles.
+// Beat-scoped track lanes. The playhead moves with time: drag it (or tap the ruler) to scrub, and the
+// view follows it during playback. Scroll with the wheel (sideways when the lanes fit), a swipe, or by
+// dragging empty lane space with the mouse. Zoom with the − / + buttons, a pinch or ctrl + wheel.
+// Tap a clip to select it; tap empty lane space to deselect. Camera lanes are virtual ("cam:C1"…): the shots cut to that camera.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Cube, MapPin, Microphone, MusicNotes, Plus, SpeakerHigh, User, VideoCamera } from "@phosphor-icons/react";
+import { Cube, MagnifyingGlassMinus, MagnifyingGlassPlus, MapPin, Microphone, MusicNotes, Plus, SpeakerHigh, User, VideoCamera } from "@phosphor-icons/react";
 import { useEditor } from "@/lib/editor-store";
 import { CAMERA_PRESETS } from "@/lib/camera";
 import type { Clip, Project, Track } from "@/lib/types";
@@ -31,13 +32,21 @@ function clipColor(c: Clip, t: Track) {
 function clipText(c: Clip, project: Project) {
   switch (c.kind) {
     case "shot":
-      return `${c.shotId} · ${c.params.camera} ${CAMERA_PRESETS[c.params.camera].short} · ${c.params.focus.subjectIds.map((id) => project.characters.find((x) => x.id === id)?.name.split(" ")[0] ?? id).join(", ")}`;
+      return `${c.shotId} · ${c.params.focus.subjectIds.map((id) => project.characters.find((x) => x.id === id)?.name.split(" ")[0] ?? id).join(", ")}`;
     case "dialogue":
       return `“${c.text}”`;
     default:
       return c.label;
   }
 }
+
+/** Does this clip belong on this lane? */
+export function onLane(c: Clip, track: Track) {
+  if (track.id.startsWith("cam:")) return c.kind === "shot" && c.params.camera === track.refId;
+  return c.trackId === track.id;
+}
+
+const PAD_R = 72;
 
 export function Tracks({
   project,
@@ -55,71 +64,124 @@ export function Tracks({
   onAdd?: (track: Track) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(360);
   const pps = useEditor((s) => s.pxPerSec);
   const t = useEditor((s) => s.t);
+  const playing = useEditor((s) => s.playing);
   const selection = useEditor((s) => s.selection);
-  const ignore = useRef(false);
   const span = Math.max(0.5, range.end - range.start);
-  const half = Math.max(0, (width - LABEL_W) / 2);
-  const x0 = LABEL_W + half; // content x of range.start
+  const xOf = (time: number) => LABEL_W + (time - range.start) * pps;
+  const head = xOf(Math.min(range.end, Math.max(range.start, t)));
 
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
-    ro.observe(el);
-    setWidth(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
-
+  // Follow the playhead while playing (and when time jumps off-screen, e.g. a new beat).
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const want = (t - range.start) * pps;
-    if (Math.abs(el.scrollLeft - want) > 1) {
-      ignore.current = true;
-      el.scrollLeft = want;
-    }
-  }, [t, pps, range.start]);
+    const left = el.scrollLeft + LABEL_W + 8;
+    const right = el.scrollLeft + el.clientWidth - 24;
+    if (head < left || head > right) el.scrollLeft = Math.max(0, head - LABEL_W - (playing ? 24 : el.clientWidth / 3));
+  }, [head, playing]);
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollLeft = 0;
+  }, [range.start]);
 
-  const onScroll = () => {
+  /** Time under a pointer (clamped to the beat). */
+  const timeAt = (clientX: number) => {
+    const el = scroller.current!;
+    const x = clientX - el.getBoundingClientRect().left + el.scrollLeft;
+    return Math.min(range.end - 0.001, Math.max(range.start, range.start + (x - LABEL_W) / pps));
+  };
+  const scrub = useRef(false);
+  const scrubDown = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    scrub.current = true;
+    const st = useEditor.getState();
+    st.setPlaying(false);
+    st.setT(timeAt(e.clientX));
+  };
+  const scrubMove = (e: React.PointerEvent) => {
+    if (scrub.current) useEditor.getState().setT(timeAt(e.clientX));
+  };
+  const scrubUp = () => void (scrub.current = false);
+
+  const zoom = (k: number) => {
+    const st = useEditor.getState();
+    st.setPxPerSec(st.pxPerSec * k);
+  };
+  const pinch = useRef<{ d: number; pps: number } | null>(null);
+  // Wheel: ctrl/⌘ zooms; otherwise scroll sideways when there is nothing to scroll vertically
+  // (a native listener, because React wheel listeners are passive and cannot stop page zoom).
+  useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (ignore.current) {
-      ignore.current = false;
-      return;
-    }
-    const st = useEditor.getState();
-    if (st.playing) st.setPlaying(false);
-    st.setT(Math.min(range.end - 0.001, range.start + el.scrollLeft / pps));
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const st = useEditor.getState();
+        st.setPxPerSec(st.pxPerSec * (e.deltaY < 0 ? 1.15 : 0.87));
+        return;
+      }
+      const canY = el.scrollHeight > el.clientHeight + 1;
+      if ((e.shiftKey || !canY) && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  // Mouse drag on empty lane space pans (touch already pans natively). A drag never deselects.
+  const pan = useRef<{ x: number; y: number; l: number; t: number; moved: boolean; id: number } | null>(null);
+  const panEnded = useRef(0);
+  const panDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== "mouse" || e.button !== 0) return;
+    const el = scroller.current!;
+    pan.current = { x: e.clientX, y: e.clientY, l: el.scrollLeft, t: el.scrollTop, moved: false, id: e.pointerId };
   };
-
-  const pinch = useRef<{ d: number; pps: number } | null>(null);
+  const panMove = (e: React.PointerEvent) => {
+    const p = pan.current;
+    if (!p) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    if (!p.moved && Math.hypot(dx, dy) < 5) return;
+    const el = scroller.current!;
+    if (!p.moved) {
+      p.moved = true;
+      try {
+        el.setPointerCapture(p.id);
+      } catch {
+        /* pointer already released */
+      }
+    }
+    el.scrollLeft = p.l - dx;
+    el.scrollTop = p.t - dy;
+  };
+  const panUp = () => {
+    if (pan.current?.moved) panEnded.current = performance.now();
+    pan.current = null;
+  };
   const ticks = useMemo(() => {
-    const step = pps >= 90 ? 1 : pps >= 40 ? 2 : pps >= 20 ? 5 : 10;
+    const step = pps >= 160 ? 0.5 : pps >= 90 ? 1 : pps >= 40 ? 2 : pps >= 20 ? 5 : 10;
     const out: number[] = [];
-    for (let s = 0; s <= span + 0.001; s += step) out.push(s);
+    for (let s = 0; s <= span + 0.001; s += step) out.push(Math.round(s * 10) / 10);
     return out;
   }, [pps, span]);
 
   const selectedId = selection?.kind === "clip" ? selection.id : null;
+  const width = LABEL_W + span * pps + PAD_R;
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="pointer-events-none absolute bottom-0 top-0 z-20 w-[3px] rounded-full bg-[#16210c]" style={{ left: x0 - 1.5 }}>
-        <span className="absolute -left-[5px] -top-0.5 size-[13px] rounded-full border-[3px] border-[#16210c] bg-white" />
+      <div className="absolute right-2 top-0 z-30 flex gap-1">
+        <button onClick={() => zoom(0.75)} aria-label="Zoom out" className="grid size-7 place-items-center rounded-full bg-white text-foreground/70 shadow-sm active:scale-90">
+          <MagnifyingGlassMinus weight="bold" className="size-3.5" />
+        </button>
+        <button onClick={() => zoom(1.33)} aria-label="Zoom in" className="grid size-7 place-items-center rounded-full bg-white text-foreground/70 shadow-sm active:scale-90">
+          <MagnifyingGlassPlus weight="bold" className="size-3.5" />
+        </button>
       </div>
       <div
         ref={scroller}
-        onScroll={onScroll}
-        onWheel={(e) => {
-          if (e.ctrlKey || e.metaKey) {
-            e.preventDefault();
-            const st = useEditor.getState();
-            st.setPxPerSec(st.pxPerSec * (e.deltaY < 0 ? 1.15 : 0.87));
-          }
-        }}
         onTouchStart={(e) => {
           if (e.touches.length === 2) pinch.current = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY), pps };
         }}
@@ -130,23 +192,32 @@ export function Tracks({
           }
         }}
         onTouchEnd={() => (pinch.current = null)}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) onSelectClip(null);
+        onPointerDown={panDown}
+        onPointerMove={panMove}
+        onPointerUp={panUp}
+        onPointerCancel={panUp}
+        onClickCapture={(e) => {
+          // The click that ends a pan is not a tap.
+          if (performance.now() - panEnded.current > 250) return;
+          panEnded.current = 0;
+          e.stopPropagation();
         }}
-        className="no-scrollbar relative min-h-0 flex-1 overflow-auto overscroll-contain"
+        onClick={() => onSelectClip(null)}
+        className="relative min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-width:thin]"
       >
-        <div className="relative" style={{ width: x0 + half + span * pps, minHeight: "100%" }}>
-          <div className="sticky top-0 z-10 h-6 bg-background/95 backdrop-blur">
+        <div className="relative" style={{ width, minHeight: "100%" }}>
+          {/* Ruler: tap or drag to scrub */}
+          <div className="sticky top-0 z-20 h-7 cursor-ew-resize touch-none bg-background/95 backdrop-blur" onPointerDown={scrubDown} onPointerMove={scrubMove} onPointerUp={scrubUp} onPointerCancel={scrubUp} onClick={(e) => e.stopPropagation()}>
             {ticks.map((s) => (
-              <span key={s} className="absolute top-1 font-mono text-[9.5px] font-semibold text-muted-foreground" style={{ left: x0 + s * pps }}>
-                <span className="absolute -top-1 left-0 h-1.5 w-px bg-muted-foreground/50" />
+              <span key={s} className="absolute top-1.5 font-mono text-[9.5px] font-semibold text-muted-foreground" style={{ left: LABEL_W + s * pps }}>
+                <span className="absolute -top-1.5 left-0 h-1.5 w-px bg-muted-foreground/50" />
                 {formatTime(s, false)}
               </span>
             ))}
           </div>
           {tracks.map((track) => (
             <div key={track.id} className="relative" style={{ height: LANE_H }}>
-              <div className="sticky left-0 z-10 flex h-full items-center gap-1 bg-background/95 pl-2 pr-1 backdrop-blur" style={{ width: LABEL_W }}>
+              <div className="sticky left-0 z-10 flex h-full items-center gap-1 bg-background/95 pl-2 pr-1 backdrop-blur" style={{ width: LABEL_W }} onClick={(e) => e.stopPropagation()}>
                 <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-extrabold" style={{ color: track.color }}>
                   <TrackIcon t={track} />
                   <span className="truncate">{track.label.replace(" · voice", "")}</span>
@@ -165,15 +236,16 @@ export function Tracks({
                   </button>
                 ) : null}
               </div>
+              <div className="pointer-events-none absolute inset-y-1 rounded-[14px] bg-black/[0.025]" style={{ left: LABEL_W, width: span * pps }} />
               {project.timeline.clips
-                .filter((c) => c.trackId === track.id && c.end > range.start + 1e-3 && c.start < range.end - 1e-3)
+                .filter((c) => onLane(c, track) && c.end > range.start + 1e-3 && c.start < range.end - 1e-3)
                 .map((c) => (
                   <ClipBlock
                     key={c.id}
                     clip={c}
                     color={clipColor(c, track)}
                     text={clipText(c, project)}
-                    left={x0 + (c.start - range.start) * pps}
+                    left={xOf(c.start)}
                     width={Math.max(6, (c.end - c.start) * pps)}
                     selected={selectedId === c.id}
                     pps={pps}
@@ -184,6 +256,17 @@ export function Tracks({
             </div>
           ))}
           <div style={{ height: 16 }} />
+          {/* Playhead */}
+          <div className="pointer-events-none absolute bottom-0 top-0 z-20 w-[3px] -translate-x-1/2 rounded-full bg-[#16210c]" style={{ left: head }}>
+            <span
+              className="pointer-events-auto absolute -left-[7px] top-0.5 size-[17px] cursor-ew-resize touch-none rounded-full border-[3px] border-[#16210c] bg-white shadow"
+              onPointerDown={scrubDown}
+              onPointerMove={scrubMove}
+              onPointerUp={scrubUp}
+              onPointerCancel={scrubUp}
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
         </div>
       </div>
     </div>

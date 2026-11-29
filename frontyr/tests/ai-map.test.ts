@@ -52,11 +52,12 @@ describe("AI mapping", () => {
         {
           beatIndex: 0,
           marks: [{ subject: "ana", x: -1, z: 0, facing: 90 }, { subject: "ghost", x: 0, z: 0, facing: 0 }],
-          actions: [{ subject: "ana", start: 0, end: 3, label: "Walk to fridge", motion: "walk", pose: "stand", sound: "Footsteps", pathNote: "to the fridge", motionNote: "brisk", path: [{ x: 1, z: -2 }], facing: null }],
+          actions: [{ subject: "ana", start: 0, end: 3, label: "Walk to fridge", motion: "walk", pose: "stand", sound: "Footsteps", pathNote: "to the fridge", motionNote: "brisk", path: [{ x: 1, z: -2 }], facing: null, spacing: "ease-out", holder: null }],
           shots: [
-            { start: 0, end: 3, camera: "C1", focus: { subjects: ["ana", "bo"], part: "full" }, size: "wide", angle: "front", height: "eye", frame: "center", motion: "static", motionAmount: 0.5, endFocus: null, anchor: null, shoulder: "right" },
-            { start: 3, end: 6, camera: "C5", focus: { subjects: ["bo"], part: "upper" }, size: "medium", angle: "front", height: "eye", frame: "center", motion: "static", motionAmount: 0.5, endFocus: null, anchor: "ana", shoulder: "left" },
+            { start: 0, end: 3, camera: "C1", focus: { subjects: ["ana", "bo"], part: "full" }, size: "wide", angle: "front", height: "eye", frame: "center", motion: "static", motionAmount: 0.5, endFocus: null, anchor: null, shoulder: "right", lens: 20, spacing: null },
+            { start: 3, end: 6, camera: "C5", focus: { subjects: ["bo"], part: "upper" }, size: "medium", angle: "front", height: "eye", frame: "center", motion: "static", motionAmount: 0.5, endFocus: null, anchor: "ana", shoulder: "left", lens: null, spacing: null },
           ],
+          look: null,
           sfx: [],
         },
       ],
@@ -66,7 +67,8 @@ describe("AI mapping", () => {
     expect(tl.beats[0].marks).not.toHaveProperty("ghost");
     const shots = tl.clips.filter((c) => c.kind === "shot");
     expect(shots.map((s) => s.kind === "shot" && s.shotId)).toEqual(["S01", "S02"]);
-    expect(tl.clips.some((c) => c.kind === "action" && c.label === "Walk to fridge" && c.path.length === 1)).toBe(true);
+    expect(tl.clips.some((c) => c.kind === "action" && c.label === "Walk to fridge" && c.path.length === 1 && c.timing?.eases?.[0] === "ease-out")).toBe(true);
+    expect(tl.clips.some((c) => c.kind === "shot" && c.params.lens === 20)).toBe(true);
     expect(tl.clips.filter((c) => c.kind === "dialogue")).toHaveLength(1);
   });
 

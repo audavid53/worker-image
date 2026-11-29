@@ -10,6 +10,8 @@
 //   C4 POV                               ANCHOR  — locked to a subject's eyes, only re-aims.
 //   C5 Over-the-shoulder                 SHOULDER — locked behind an anchor subject's shoulder,
 //                                                  distance bound by where the focus stands.
+//   C6 Free                              FREE    — flies its own path; focus keys re-aim it and
+//                                                  speed keys pace it along the path.
 //
 // MOTION adds a second focus (`endFocus`) and/or a move (dolly, truck, arc…) over the shot.
 // Everything here is plain math on arrays so it runs on the server too (prompt compilation)
@@ -27,8 +29,9 @@ import type {
   ShotSize,
   Vec3,
 } from "./types";
+import { describePacing, sectionBounds, sectionIndex, travel } from "./keys";
 
-export type CameraMode = "orbit" | "pov" | "shoulder";
+export type CameraMode = "orbit" | "pov" | "shoulder" | "free";
 
 export interface CameraPreset {
   id: CameraId;
@@ -134,7 +137,56 @@ export const CAMERA_PRESETS: Record<CameraId, CameraPreset> = {
     motions: ["static", "dolly-in", "dolly-out", "handheld"],
     defaults: { size: "medium", angle: "front", height: "eye", frame: "center" },
   },
+  C6: {
+    id: "C6",
+    name: "Free",
+    short: "FREE",
+    mode: "free",
+    color: "#0ea5e9",
+    lens: 32,
+    sizes: [],
+    canAngle: false,
+    canHeight: false,
+    canFrame: false,
+    motions: ["static", "handheld"],
+    defaults: { size: "wide", angle: "front", height: "eye", frame: "center" },
+  },
 };
+
+/** Point at fraction u of arc length along a 3D path (y defaults to eye height). */
+export function pointOnPath(path: { x: number; z: number; y?: number }[], u: number): Vec3 {
+  const pts: Vec3[] = path.map((p) => [p.x, p.y ?? 1.6, p.z]);
+  if (!pts.length) return [0, 1.6, 6];
+  if (pts.length === 1) return pts[0];
+  const seg = pts.slice(1).map((p, i) => len(sub(p, pts[i])));
+  let target = Math.min(1, Math.max(0, u)) * seg.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < seg.length; i++) {
+    if (target <= seg[i] || i === seg.length - 1) return lerp3(pts[i], pts[i + 1], seg[i] > 0 ? Math.min(1, target / seg[i]) : 1);
+    target -= seg[i];
+  }
+  return pts[pts.length - 1];
+}
+
+/** The free camera's aim: each focus section in turn, blended across a short window at every key. */
+function freeAim(params: CameraParams, lookup: SubjectLookup, p: number): Vec3 | undefined {
+  const keys = params.focusKeys ?? [];
+  const sections = params.focusSections?.length ? params.focusSections : [params.focus];
+  const aimOf = (i: number) => resolveFocus(sections[Math.min(i, sections.length - 1)] ?? params.focus, lookup)?.aim;
+  const i = sectionIndex(keys, p);
+  const here = aimOf(i);
+  const W = 0.06;
+  const [from] = sectionBounds(keys, i);
+  if (i > 0 && p - from < W) {
+    const prev = aimOf(i - 1);
+    if (prev && here) return lerp3(prev, here, smooth(0.5 + (p - from) / (2 * W)));
+  }
+  const [, to] = sectionBounds(keys, i);
+  if (i < keys.length && to - p < W) {
+    const next = aimOf(i + 1);
+    if (next && here) return lerp3(here, next, smooth(0.5 - (to - p) / (2 * W)));
+  }
+  return here;
+}
 
 /** Frame height as a multiple of the subject's height. */
 const SIZE_FRAME: Record<ShotSize, number> = {
@@ -272,10 +324,23 @@ export function defaultParams(camera: CameraId, focus: Focus, anchorId?: string)
  * @param time absolute seconds, only used for handheld noise
  */
 export function solveCamera(params: CameraParams, lookup: SubjectLookup, progress: number, aspect: number, time = 0): SolvedCamera | undefined {
-  const preset = CAMERA_PRESETS[params.camera];
+  const preset = CAMERA_PRESETS[params.camera] ?? CAMERA_PRESETS.C1;
+  if (preset.mode === "free") {
+    const pr = Math.min(1, Math.max(0, progress));
+    let position = params.path?.length ? pointOnPath(params.path, travel(pr, params.timing)) : ([0, 1.7, 7] as Vec3);
+    let target = freeAim(params, lookup, pr) ?? ([0, 1, 0] as Vec3);
+    if (params.motion === "handheld") {
+      const n = 0.012 + 0.02 * (params.motionAmount ?? 0.5);
+      position = add(position, [Math.sin(time * 1.7) * n, Math.sin(time * 2.3 + 1) * n, Math.cos(time * 1.3) * n]);
+      target = add(target, [Math.sin(time * 1.1 + 2) * n, Math.cos(time * 1.9) * n, 0]);
+    }
+    return { position, target, fov: lensToFov(params.lens ?? preset.lens) };
+  }
   const startF = resolveFocus(params.focus, lookup);
   if (!startF) return undefined;
-  const p = smooth(Math.min(1, Math.max(0, progress)));
+  // Spacing of the move: the shot's own spacing keys when set, else ease in & out.
+  const pr = Math.min(1, Math.max(0, progress));
+  const p = params.timing ? travel(pr, params.timing) : smooth(pr);
   const amt = Math.min(1, Math.max(0, params.motionAmount ?? 0.5));
   const endF = params.endFocus ? resolveFocus(params.endFocus, lookup) : undefined;
   const aim = endF ? lerp3(startF.aim, endF.aim, p) : startF.aim;
@@ -453,23 +518,37 @@ export function focusWords(focus: Focus, nameOf: (id: string) => string): string
 }
 
 /** One sentence a person (or a video model) can read: what the camera sees and how it moves. */
+/** "24 mm wide lens" — the lens a shot uses, in words. */
+export function lensWords(params: CameraParams): string {
+  const mm = Math.round(params.lens ?? CAMERA_PRESETS[params.camera].lens);
+  const kind = mm <= 20 ? "ultra-wide" : mm <= 28 ? "wide" : mm <= 40 ? "normal-wide" : mm <= 60 ? "normal" : "long";
+  return `${mm} mm ${kind} lens`;
+}
+
 export function describeCamera(params: CameraParams, nameOf: (id: string) => string): string {
   const preset = CAMERA_PRESETS[params.camera];
   const size = SIZE_WORDS[clampSize(params.camera, params.size)];
   const subject = focusWords(params.focus, nameOf);
   let first: string;
+  if (preset.mode === "free") {
+    const n = params.path?.length ?? 0;
+    const foci = (params.focusSections?.length ? params.focusSections : [params.focus]).map((f) => focusWords(f, nameOf));
+    const route = n >= 2 ? `the camera glides along a ${n}-point path${params.timing ? ` and ${describePacing(params.timing)}` : ""}` : "a free camera holds its position";
+    return `${preset.id} ${preset.name}: ${route}, framing ${foci.join(", then ")}.${params.motion === "handheld" ? " Handheld." : ""}`;
+  }
   if (preset.mode === "pov") {
     first = `${preset.id} ${preset.name}: point-of-view through ${params.anchorId ? nameOf(params.anchorId) : "a character"}'s eyes, looking at ${subject}`;
   } else if (preset.mode === "shoulder") {
-    first = `${preset.id} ${preset.name}: ${size} on ${subject}, over ${params.anchorId ? nameOf(params.anchorId) : "a character"}'s ${params.shoulder ?? "right"} shoulder, ${HEIGHT_WORDS[params.height]}`;
+    first = `${preset.id} ${preset.name}: ${size} on ${subject}, over ${params.anchorId ? nameOf(params.anchorId) : "a character"}'s ${params.shoulder ?? "right"} shoulder (soft, large in the foreground), ${HEIGHT_WORDS[params.height]}`;
   } else {
-    first = `${preset.id} ${preset.name}: ${size} of ${subject} ${ANGLE_WORDS[params.angle]}, ${HEIGHT_WORDS[params.height]}, ${FRAME_WORDS[params.frame]}`;
+    first = `${preset.id} ${preset.name}: ${size} of ${subject} ${ANGLE_WORDS[params.angle]}, ${HEIGHT_WORDS[params.height]}, ${FRAME_WORDS[params.frame]}, ${lensWords(params)}`;
   }
   let move = MOTION_WORDS[params.motion];
   if (params.motion !== "static" && params.motion !== "handheld") {
     const strength = params.motionAmount >= 0.75 ? " quickly" : params.motionAmount <= 0.3 ? " gently" : "";
     move = `${move}${strength}`;
-    move += params.endFocus ? `, ending on ${focusWords(params.endFocus, nameOf)}.` : ".";
+    move += params.endFocus ? `, ending on ${focusWords(params.endFocus, nameOf)}` : "";
+    move += params.timing ? `; the move ${describePacing(params.timing)}.` : ".";
   } else if (params.endFocus) {
     move = `${move} Focus shifts to ${focusWords(params.endFocus, nameOf)}.`;
   }

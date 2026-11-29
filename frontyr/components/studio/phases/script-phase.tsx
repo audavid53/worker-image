@@ -254,19 +254,27 @@ function BlockView({ block, chars, onEdit }: { block: ScriptBlock; chars: Map<st
   if (block.kind === "dialogue") {
     const speakers = block.characterIds.map((id) => chars.get(id)).filter(Boolean) as Character[];
     const color = speakers[0]?.color ?? "#3ba7f5";
+    // A curved bracket in the speaker's colour holds the cue: NAME, (how it's played), then the line.
     return (
-      <button onClick={onEdit} className="block w-full rounded-[18px] px-3.5 py-2.5 text-left transition active:scale-[0.99]" style={{ background: `${color}14` }}>
-        <span className="text-[13px] font-extrabold uppercase tracking-wide" style={{ color }}>
+      <button onClick={onEdit} className="relative block w-full py-1 pl-4 pr-1 text-left transition active:scale-[0.99]">
+        <span aria-hidden className="absolute inset-y-0 left-0 w-3 rounded-l-[16px] border-y-[2.5px] border-l-[3px]" style={{ borderColor: color }} />
+        <span className="block text-[13px] font-extrabold uppercase tracking-wide" style={{ color }}>
           {speakers.map((s) => s.name).join(" & ") || "Unknown"}
         </span>
-        {block.delivery ? <span className="ml-1.5 text-[13px] italic text-amber-700">({block.delivery})</span> : null}
-        <p className="mt-0.5 text-[16px] font-semibold leading-snug text-foreground">{block.text}</p>
+        {block.delivery ? <span className="block text-[13px] italic text-amber-700">({block.delivery})</span> : null}
+        <p className="mt-0.5 flex gap-1.5 text-[16px] font-semibold leading-snug text-foreground">
+          <ChatTeardropText weight="duotone" className="mt-[3px] size-4 shrink-0 opacity-60" style={{ color }} />
+          <span>{block.text}</span>
+        </p>
       </button>
     );
   }
   return (
-    <button onClick={onEdit} className="block w-full text-left text-[14.5px] leading-relaxed text-slate-700 transition active:opacity-70">
-      <HighlightNames text={block.text} chars={chars} />
+    <button onClick={onEdit} className="flex w-full gap-1.5 text-left text-[14.5px] leading-relaxed text-slate-700 transition active:opacity-70">
+      <FilmSlate weight="duotone" className="mt-[3px] size-4 shrink-0 text-slate-400" />
+      <span>
+        <HighlightNames text={block.text} chars={chars} />
+      </span>
     </button>
   );
 }

@@ -1,7 +1,10 @@
 // Strict JSON schemas for every AI step. Structured Outputs need every field present, so
 // "optional" values are nullable instead. Each schema maps 1:1 onto part of the Project.
 import { z } from "zod";
-import { ACTION_MOTIONS, ANGLES, BLOCKOUT_KINDS, CAMERA_IDS, FOCUS_PARTS, FRAMES, HEIGHTS, MOTIONS, POSES, PRIMITIVES, SHOT_SIZES } from "@/lib/types";
+import { ACTION_MOTIONS, ANGLES, BLOCKOUT_KINDS, CAMERA_IDS, FOCUS_PARTS, FRAMES, HEIGHTS, HOLD_PLACES, MOTIONS, POSES, PRIMITIVES, SHOT_SIZES } from "@/lib/types";
+
+/** Spacing presets (lib/keys EASES) the director picks per move. */
+export const SPACINGS = ["smooth", "linear", "ease-in", "ease-out", "snap", "build", "overshoot", "anticipate"] as const;
 
 export const TTS_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"] as const;
 
@@ -130,6 +133,11 @@ export const TimelineBeatAI = z.object({
       motionNote: z.string(),
       path: z.array(z.object({ x: z.number(), z: z.number() })).describe("world XZ points travelled during the action; empty if stationary"),
       facing: z.number().nullable(),
+      spacing: z.enum(SPACINGS).nullable().describe("how the move is paced along its path (null when stationary): overshoot for fast arrivals, ease-out to land on a mark, snap for a dart, linear for carts and robots"),
+      holder: z
+        .object({ subject: z.string(), at: z.enum(HOLD_PLACES) })
+        .nullable()
+        .describe("objects only: who holds or carries it during this action (the prop rides with them and stays where it is let go)"),
     }),
   ),
   shots: z.array(
@@ -147,8 +155,11 @@ export const TimelineBeatAI = z.object({
       endFocus: FocusAI.nullable(),
       anchor: z.string().nullable().describe("C4: whose eyes; C5: whose shoulder is foreground"),
       shoulder: z.enum(["left", "right"]),
+      lens: z.number().nullable().describe("mm; 18–24 for low centred masters, 35–50 for coverage, null for the camera default"),
+      spacing: z.enum(SPACINGS).nullable().describe("how a camera move is paced (null when static): smooth for pushes, snap for comic reveals"),
     }),
   ),
+  look: z.object({ lighting: z.string(), grade: z.string() }).nullable().describe("only when the lighting or look of this beat differs from its set (night, a glow, a wardrobe change)"),
   sfx: z.array(z.object({ start: z.number(), end: z.number(), text: z.string() })),
 });
 export const TimelineAI = z.object({ beats: z.array(TimelineBeatAI) });

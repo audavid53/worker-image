@@ -42,7 +42,7 @@ export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T
 export function aiRoute<T>(
   schema: z.ZodType<T>,
   handler: (body: T, user: SessionUser, req: Request) => Promise<Response | unknown>,
-  opts: { credits?: number; reason?: string } = {},
+  opts: { credits?: number | ((body: T) => number); reason?: string } = {},
 ) {
   return async (req: Request) => {
     let charged: { user: SessionUser; amount: number } | null = null;
@@ -50,7 +50,8 @@ export function aiRoute<T>(
       const user = await requireUser();
       await rateLimit(user.id, 1);
       const body = await readBody(req, schema);
-      const amount = features.ai ? (opts.credits ?? 0) : 0;
+      // A function decides per request (e.g. which image provider); a number applies only with OpenAI on.
+      const amount = typeof opts.credits === "function" ? opts.credits(body) : features.ai ? (opts.credits ?? 0) : 0;
       if (amount > 0) {
         await charge(user.id, amount, opts.reason ?? new URL(req.url).pathname);
         charged = { user, amount };
@@ -67,6 +68,6 @@ export function aiRoute<T>(
 export function errorResponse(err: unknown) {
   if (err instanceof HttpError) return json({ error: err.message }, { status: err.status });
   console.error("[frontyr] unhandled", err);
-  const message = err instanceof Error && /OpenAI|model|declined/i.test(err.message) ? err.message : "Something went wrong. Please try again.";
+  const message = err instanceof Error && /^OpenAI:|declined/i.test(err.message) ? err.message : "Something went wrong. Please try again.";
   return json({ error: message }, { status: 500 });
 }

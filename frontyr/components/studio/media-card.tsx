@@ -5,10 +5,59 @@
 import { useState } from "react";
 import { ArrowsClockwise, Cube, Image as ImageIcon, MagicWand, Paperclip, X } from "@phosphor-icons/react";
 import { toast } from "@/components/ui/toast";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/input";
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
 import { api, uploadFile } from "@/lib/api";
+import { useCredits, useCreditsStore } from "@/lib/use-credits";
 import { cn } from "@/lib/utils";
 
 export type MediaKind = "character" | "environment" | "style";
+
+/** Which image model to use: free (Pollinations), Nano Banana (Replicate) or GPT Image (OpenAI). */
+export type ImageProvider = "auto" | "free" | "nano-banana" | "openai";
+const useImageProvider = create<{ provider: ImageProvider; set: (p: ImageProvider) => void }>()(
+  persist((set) => ({ provider: "auto", set: (provider) => set({ provider }) }), { name: "frontyr.imageProvider" }),
+);
+
+/** Every image model, always listed; the ones this server can't run are shown greyed with the reason. */
+export function ImageProviderPicker({ fromImage = false }: { fromImage?: boolean }) {
+  const { images, prices } = useCredits();
+  const { provider, set } = useImageProvider();
+  const options = [
+    { id: "free" as const, label: "Free", note: fromImage ? "can't use a picture" : "Pollinations · flux", cost: 0, on: images.free && !fromImage },
+    { id: "nano-banana" as const, label: "Nano Banana", note: images.nanoBanana ? "Google, via Replicate" : "needs REPLICATE_API_TOKEN", cost: prices?.imageNanoBanana ?? 3, on: images.nanoBanana },
+    { id: "openai" as const, label: "GPT Image", note: images.openai ? "OpenAI" : "needs OPENAI_API_KEY", cost: prices?.image ?? 4, on: images.openai },
+  ];
+  const current = resolveProvider(provider, fromImage);
+  return (
+    <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Image model">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          role="radio"
+          aria-checked={current === o.id}
+          disabled={!o.on}
+          onClick={() => set(o.id)}
+          className={cn("rounded-[14px] p-2 text-left transition disabled:opacity-40", current === o.id ? "bg-[#16210c] text-white shadow" : "bg-black/[0.04]")}
+        >
+          <span className="block text-[12px] font-extrabold">{o.label}</span>
+          <span className={cn("block text-[10px] leading-tight", current === o.id ? "text-white/75" : "text-muted-foreground")}>{o.note}</span>
+          <span className={cn("mt-0.5 block text-[10.5px] font-bold", current === o.id ? "text-amber-200" : "text-foreground/60")}>{o.cost ? `${o.cost} credits` : "free"}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The model a choice resolves to here: a picture needs a model that can see it. */
+function resolveProvider(p: ImageProvider, fromImage: boolean): Exclude<ImageProvider, "auto"> {
+  const { images } = useCreditsStore.getState();
+  if (p === "auto") return images.openai ? "openai" : fromImage ? "nano-banana" : "free";
+  if (fromImage && p === "free") return images.openai ? "openai" : "nano-banana";
+  return p;
+}
 
 export function PillTabs<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon: typeof Cube }[]; className?: string }) {
   return (
@@ -24,13 +73,17 @@ export function PillTabs<T extends string>({ value, onChange, options, className
 
 export function useImageActions({ kind, title, prompt, style, aspect, imageUrl, refUrl, onChange }: { kind: MediaKind; title: string; prompt: string; style: string; aspect: "square" | "portrait" | "landscape"; imageUrl?: string; refUrl?: string; onChange: (patch: { imageUrl?: string; refUrl?: string | undefined }) => void }) {
   const [busy, setBusy] = useState<"gen" | "regen" | "ref" | null>(null);
-  const run = async (mode: "gen" | "regen") => {
+  /** "gen" / "regen" while the prompt panel is open for that mode. */
+  const [open, setOpen] = useState<"gen" | "regen" | null>(null);
+  const run = async (mode: "gen" | "regen", text = prompt) => {
     const source = mode === "regen" ? (imageUrl ?? refUrl) : undefined;
     if (mode === "regen" && !source) return toast("Attach a reference or generate an image first.");
     setBusy(mode);
     try {
-      const r = await api<{ url: string; offline: boolean }>("/api/ai/image", { kind, title, prompt: prompt || title, style, aspect, sourceUrl: source });
+      const provider = resolveProvider(useImageProvider.getState().provider, mode === "regen");
+      const r = await api<{ url: string; offline: boolean }>("/api/ai/image", { kind, title, prompt: text || title, style, aspect, sourceUrl: source, provider });
       onChange({ imageUrl: r.url });
+      setOpen(null);
       if (r.offline) toast("Placeholder image (offline). Add an OpenAI key for real images.");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Image failed", "error");
@@ -50,30 +103,69 @@ export function useImageActions({ kind, title, prompt, style, aspect, imageUrl, 
       setBusy(null);
     }
   };
-  return { busy, generate: () => run("gen"), regenerate: () => run("regen"), attach };
+  return {
+    busy,
+    open,
+    prompt,
+    hasSource: !!(imageUrl ?? refUrl),
+    close: () => setOpen(null),
+    /** Opens the prompt and model options; the panel's button runs it. */
+    generate: () => setOpen("gen"),
+    regenerate: () => (imageUrl ?? refUrl ? setOpen("regen") : toast("Attach a reference or generate an image first.")),
+    run,
+    attach,
+  };
 }
 
-export function ImageActions({ actions, hasImage }: { actions: ReturnType<typeof useImageActions>; hasImage: boolean }) {
-  const btn = "flex flex-1 flex-col items-center gap-1 rounded-[18px] py-2.5 text-[11px] font-extrabold transition active:scale-95 disabled:opacity-40";
+/** The prompt and model options shown whenever Generate or From image is tapped. */
+export function GeneratePanel({ actions, onPromptChange }: { actions: ReturnType<typeof useImageActions>; onPromptChange?: (p: string) => void }) {
+  const [text, setText] = useState(actions.prompt);
+  const provider = useImageProvider((s) => s.provider);
+  const { prices } = useCredits();
+  const mode = actions.open;
+  if (!mode) return null;
+  const resolved = resolveProvider(provider, mode === "regen");
+  const cost = resolved === "openai" ? (prices?.image ?? 4) : resolved === "nano-banana" ? (prices?.imageNanoBanana ?? 3) : 0;
   return (
-    <div className="flex gap-2">
-      <label className={cn(btn, "cursor-pointer bg-sky/12 text-sky")}>
-        <Paperclip weight="fill" className={cn("size-6", actions.busy === "ref" && "animate-pulse")} />
-        Attach ref
-        <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => e.target.files?.[0] && actions.attach(e.target.files[0])} />
-      </label>
-      <button className={cn(btn, "bg-brand-100 text-brand-700")} onClick={actions.generate} disabled={!!actions.busy}>
-        <MagicWand weight="fill" className={cn("size-6", actions.busy === "gen" && "animate-spin")} />
-        Generate
-      </button>
-      <button className={cn(btn, "bg-violet/12 text-violet")} onClick={actions.regenerate} disabled={!!actions.busy || !hasImage}>
-        <ArrowsClockwise weight="fill" className={cn("size-6", actions.busy === "regen" && "animate-spin")} />
-        From image
-      </button>
+    <div className="space-y-2.5 rounded-[22px] border border-black/5 bg-white p-3 shadow-card">
+      <div className="flex items-center justify-between">
+        <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">{mode === "regen" ? "Redraw from the current image" : "Generate an image"}</p>
+        <button onClick={actions.close} aria-label="Close" className="grid size-7 place-items-center rounded-full bg-black/5">
+          <X weight="bold" className="size-3.5" />
+        </button>
+      </div>
+      <Textarea rows={4} value={text} onChange={(e) => (setText(e.target.value), onPromptChange?.(e.target.value))} placeholder="Describe the picture" />
+      <ImageProviderPicker fromImage={mode === "regen"} />
+      <Button variant="primary" className="w-full" disabled={!!actions.busy || text.trim().length < 4} onClick={() => actions.run(mode, text.trim())}>
+        <MagicWand weight="fill" className={cn(actions.busy && "animate-spin")} /> {actions.busy ? "Generating…" : `${mode === "regen" ? "Redraw" : "Generate"} · ${cost ? `${cost} credits` : "free"}`}
+      </Button>
     </div>
   );
 }
 
+export function ImageActions({ actions, hasImage, onPromptChange }: { actions: ReturnType<typeof useImageActions>; hasImage: boolean; onPromptChange?: (p: string) => void }) {
+  const btn = "flex flex-1 flex-col items-center gap-1 rounded-[18px] py-2.5 text-[11px] font-extrabold transition active:scale-95 disabled:opacity-40";
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        <label className={cn(btn, "cursor-pointer bg-sky/12 text-sky")}>
+          <Paperclip weight="fill" className={cn("size-6", actions.busy === "ref" && "animate-pulse")} />
+          Attach ref
+          <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => e.target.files?.[0] && actions.attach(e.target.files[0])} />
+        </label>
+        <button className={cn(btn, actions.open === "gen" ? "bg-brand-500 text-white" : "bg-brand-100 text-brand-700")} onClick={actions.generate} disabled={!!actions.busy}>
+          <MagicWand weight="fill" className={cn("size-6", actions.busy === "gen" && "animate-spin")} />
+          Generate
+        </button>
+        <button className={cn(btn, actions.open === "regen" ? "bg-violet text-white" : "bg-violet/12 text-violet")} onClick={actions.regenerate} disabled={!!actions.busy || !hasImage}>
+          <ArrowsClockwise weight="fill" className={cn("size-6", actions.busy === "regen" && "animate-spin")} />
+          From image
+        </button>
+      </div>
+      <GeneratePanel key={actions.open ?? "closed"} actions={actions} onPromptChange={onPromptChange} />
+    </div>
+  );
+}
 /** Image view with the reference shown as a removable thumbnail. */
 export function ImageView({ imageUrl, refUrl, empty, onClearRef, className }: { imageUrl?: string; refUrl?: string; empty: React.ReactNode; onClearRef?: () => void; className?: string }) {
   const main = imageUrl ?? refUrl;

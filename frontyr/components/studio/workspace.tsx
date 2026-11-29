@@ -9,7 +9,7 @@ import { toast } from "@/components/ui/toast";
 import { useProject, useProjects } from "@/lib/store";
 import { useMe } from "@/lib/use-me";
 import { schedulePush } from "@/lib/sync";
-import { labShortProject } from "@/lib/samples";
+import { LAB_SAMPLE_VERSION, labShortProject } from "@/lib/samples";
 import { PHASES, type PhaseId, type Project, type Timeline } from "@/lib/types";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/utils";
@@ -44,7 +44,7 @@ export function Workspace({ id }: { id: string }) {
   const [editorOpen, setEditorOpen] = useState(true);
 
   useEffect(() => {
-    if (hydrated && !project && id === "sample-lab-short") put(labShortProject());
+    if (hydrated && id === "sample-lab-short" && project?.sampleVersion !== LAB_SAMPLE_VERSION) put(labShortProject());
   }, [hydrated, project, id, put]);
 
   useEffect(() => {

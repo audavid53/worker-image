@@ -14,34 +14,48 @@ export const env = {
   modelFast: e.OPENAI_FAST_MODEL || "gpt-5.4-mini",
   modelImage: e.OPENAI_IMAGE_MODEL || "gpt-image-2",
   modelTts: e.OPENAI_TTS_MODEL || "gpt-4o-mini-tts",
-  databaseUrl: e.DATABASE_URL ?? "",
-  upstashUrl: e.UPSTASH_REDIS_REST_URL ?? "",
-  upstashToken: e.UPSTASH_REDIS_REST_TOKEN ?? "",
   dailyAiLimit: Number(e.AI_DAILY_LIMIT ?? 150),
   signupCredits: Number(e.SIGNUP_CREDITS ?? 200),
   devCredits: Number(e.DEV_CREDITS ?? 1000),
-  video: {
-    base: e.VIDEO_API_BASE?.replace(/\/$/, "") ?? "",
-    key: e.VIDEO_API_KEY ?? "",
-    seedance: e.VIDEO_MODEL_SEEDANCE || "seedance",
-    minimax: e.VIDEO_MODEL_MINIMAX || "minimax",
-  },
-  r2: {
-    accountId: e.R2_ACCOUNT_ID ?? "",
-    accessKeyId: e.R2_ACCESS_KEY_ID ?? "",
-    secretAccessKey: e.R2_SECRET_ACCESS_KEY ?? "",
-    bucket: e.R2_BUCKET ?? "",
-    publicBase: e.R2_PUBLIC_BASE_URL?.replace(/\/$/, "") ?? "",
-  },
+  // Supabase: Postgres (projects, credits, jobs, payments, rate limits) and Storage (media).
+  // The Vercel ↔ Supabase integration names the secret SUPABASE_SERVICE_ROLE_KEY; both names work.
+  supabaseUrl: (e.SUPABASE_URL || e.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/$/, ""),
+  supabaseSecret: e.SUPABASE_SECRET_KEY || e.SUPABASE_SERVICE_ROLE_KEY || "",
+  mediaBucket: e.SUPABASE_MEDIA_BUCKET || "frontyr-media",
+  // Video and image providers, billed to your own accounts (the same keys as Aesyr Studio).
+  minimaxKey: e.MINIMAX_API_KEY || e.minimax_api_key || "",
+  replicateKey: e.REPLICATE_API_TOKEN || e.REPLICATE_API_KEY || e.replicate_api_key || "",
+  pollinationsToken: e.POLLINATIONS_TOKEN || e.POLLINATION_API_KEY || "",
+  videoEnabled: e.VIDEO_GENERATION_ENABLED !== "false",
+  videoCallbacks: e.VIDEO_CALLBACKS_DISABLED !== "true",
+  // Paystack (NGN) credit top-ups.
+  paystackSecret: (e.PAYSTACK_SECRET_KEY || "").trim(),
+  // ElevenLabs voices and sound effects.
+  elevenlabsKey: e.ELEVENLABS_API_KEY || "",
+  // Tripo 3D models (text or image to model, auto-rig).
+  tripoKey: e.TRIPO_API_KEY || "",
+  tripoModel: e.TRIPO_MODEL || "v3.1-20260211",
+  tripoRigModel: e.TRIPO_RIG_MODEL || "v3.0-20260909",
+  // RunPod serverless workers shared with Aesyr Studio (min workers 0).
+  runpodKey: e.RUNPOD_API_KEY || "",
+  runpodUnimate: e.RUNPOD_UNIMATE_ENDPOINT_ID || "",
+  runpodBlender: e.RUNPOD_BLENDER_ENDPOINT_ID || "",
 };
 
 export const features = {
   google: !!(env.googleClientId && env.googleClientSecret),
   ai: !!env.openaiKey,
-  db: !!env.databaseUrl,
-  redis: !!(env.upstashUrl && env.upstashToken),
-  video: !!(env.video.base && env.video.key),
-  storage: !!(env.r2.accountId && env.r2.accessKeyId && env.r2.secretAccessKey && env.r2.bucket && env.r2.publicBase),
+  db: !!(env.supabaseUrl && env.supabaseSecret),
+  storage: !!(env.supabaseUrl && env.supabaseSecret),
+  /** Video needs stored references (Supabase) and at least one provider key. */
+  video: !!(env.supabaseUrl && env.supabaseSecret && (env.minimaxKey || env.replicateKey) && env.videoEnabled),
+  replicate: !!env.replicateKey,
+  billing: !!(env.paystackSecret && env.appUrl && env.supabaseUrl && env.supabaseSecret),
+  audio: !!env.elevenlabsKey,
+  /** Async jobs hand the provider a signed link to the stored model, so they need storage too. */
+  tripo: !!(env.tripoKey && env.supabaseUrl && env.supabaseSecret),
+  unimate: !!(env.runpodKey && env.runpodUnimate && env.supabaseUrl && env.supabaseSecret),
+  blender: !!(env.runpodKey && env.runpodBlender && env.supabaseUrl && env.supabaseSecret),
 };
 
 export function secretKey(): Uint8Array {

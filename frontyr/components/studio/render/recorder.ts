@@ -88,6 +88,7 @@ export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; fir
   const g = canvas.getContext("2d")!;
   const ed = useEditor.getState();
   ed.setPlaying(false);
+  if (o.forcePreviz) ed.setPrevizRender(true);
   ed.setT(o.from);
   await new Promise((r) => setTimeout(r, 400));
 
@@ -128,6 +129,7 @@ export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; fir
     requestAnimationFrame(frame);
   });
   useEditor.getState().setPlaying(false);
+  if (o.forcePreviz) useEditor.getState().setPrevizRender(false);
   rec.stop();
   await done;
   if (dest && bus) bus.disconnect(dest);

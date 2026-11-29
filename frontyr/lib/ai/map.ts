@@ -164,6 +164,7 @@ export function mapTimeline(ai: TimelineAI, project: Pick<Project, "script" | "c
     const beat = base.beats[b.beatIndex];
     if (!beat) continue;
     const inBeat = (s: number, e: number) => ({ start: Math.max(beat.start, r2(s)), end: Math.min(beat.end, Math.max(r2(s) + 0.3, r2(e))) });
+    if (b.look && (b.look.lighting || b.look.grade)) beat.look = { lighting: b.look.lighting || undefined, grade: b.look.grade || undefined };
     if (b.marks.length) {
       beat.marks = {};
       for (const m of b.marks) if (subjects.has(m.subject)) beat.marks[m.subject] = { x: r2(m.x), z: r2(m.z), facing: r2(m.facing) };
@@ -186,6 +187,8 @@ export function mapTimeline(ai: TimelineAI, project: Pick<Project, "script" | "c
           motionNote: a.motionNote,
           path: a.path.slice(0, 24).map((p) => ({ x: r2(p.x), z: r2(p.z) })),
           facing: a.facing ?? undefined,
+          ...(a.spacing && a.path.length ? { timing: { keys: [], speeds: [1], eases: [a.spacing] } } : {}),
+          ...(a.holder && subjects.has(a.holder.subject) && !project.characters.some((c) => c.id === a.subject) ? { holder: { id: a.holder.subject, at: a.holder.at } } : {}),
         } satisfies ActionClip);
       }
     }
@@ -214,6 +217,8 @@ export function mapTimeline(ai: TimelineAI, project: Pick<Project, "script" | "c
             endFocus: endIds.length && s.endFocus ? { subjectIds: endIds, part: s.endFocus.part } : undefined,
             anchorId: s.anchor && subjects.has(s.anchor) ? s.anchor : undefined,
             shoulder: s.shoulder,
+            ...(s.lens ? { lens: Math.min(135, Math.max(14, Math.round(s.lens))) } : {}),
+            ...(s.spacing && s.motion !== "static" && s.motion !== "handheld" ? { timing: { keys: [], speeds: [1], eases: [s.spacing] } } : {}),
           },
         } satisfies ShotClip);
       }

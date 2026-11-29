@@ -116,6 +116,31 @@ export interface Blockout {
   color: string;
   accent: string;
   eyes: number;
+  /** Humanoids use a rigged base body from the library ("none" keeps the primitive block-out). */
+  rig?: RigBody;
+}
+
+/** Rigged base bodies (public/characters/base-*.glb), shared with Aesyr Studio. */
+export const RIG_BODIES = [
+  { id: "regular", label: "Regular" },
+  { id: "female", label: "Female" },
+  { id: "strong", label: "Strong" },
+  { id: "big", label: "Big" },
+  { id: "none", label: "Block-out" },
+] as const;
+export type RigBody = (typeof RIG_BODIES)[number]["id"];
+
+/** A generated 3D model (Tripo) replacing the block-out. */
+export interface Model3D {
+  url: string;
+  source: "tripo" | "upload";
+  rigged?: boolean;
+  /** The pending job (model or rig) while it runs; cleared when it finishes. */
+  taskId?: string;
+  /** True while taskId is a rig job (the current url stays in use until it finishes). */
+  rigging?: boolean;
+  /** The finished Tripo model job, which rigging starts from. */
+  jobId?: string;
 }
 
 export interface Character {
@@ -132,10 +157,13 @@ export interface Character {
   arc: string;
   voice: string; // how they sound, used by TTS instructions
   ttsVoice?: string;
+  /** ElevenLabs voice id (lib/voices.ts) used for this character's lines. */
+  elevenVoice?: string;
   prompt: string; // compiled appearance prompt for image/video models
   imageUrl?: string;
   refUrl?: string;
   blockout: Blockout;
+  model?: Model3D;
 }
 
 /* ───────────────────────── Environments ───────────────────────── */
@@ -154,6 +182,7 @@ export interface SceneObject {
   /** Animated props get their own timeline lane. */
   animated?: boolean;
   description?: string;
+  model?: Model3D;
 }
 
 export interface Environment {
@@ -171,6 +200,22 @@ export interface Environment {
   objects: SceneObject[];
   approved?: boolean;
   visionNotes?: string;
+  /** Where the camera stood for the set picture (imageUrl/refUrl), so the 3D set can be matched to it. */
+  plate?: PlateCamera;
+  /** More pictures of the same set from other cameras (reverse angles). The nearest one is sent. */
+  views?: SetView[];
+}
+
+export interface PlateCamera {
+  position: Vec3;
+  target: Vec3;
+  lens: number; // mm
+}
+export interface SetView {
+  id: string;
+  name: string;
+  url: string;
+  plate: PlateCamera;
 }
 
 /* ───────────────────────── Timeline ───────────────────────── */
@@ -190,13 +235,30 @@ export const ACTION_MOTIONS = [
   "idle",
   "walk",
   "run",
+  "plant",
+  "push",
   "talk",
   "gesture",
   "point",
+  "gather",
+  "stop",
+  "wag",
+  "shrug",
+  "protest",
+  "startle",
   "reach",
+  "take",
+  "place",
+  "catch",
+  "aim",
+  "swing",
+  "type",
+  "tinker",
   "turn",
   "sit",
   "jump",
+  "spring",
+  "flail",
   "fall",
   "lie",
   "celebrate",
@@ -204,12 +266,48 @@ export const ACTION_MOTIONS = [
 ] as const;
 export type ActionMotion = (typeof ACTION_MOTIONS)[number];
 
-export const POSES = ["stand", "arms-out", "hands-on-hips", "crossed-arms", "point", "reach", "sit", "crouch", "lie", "slump"] as const;
+export const POSES = [
+  "stand",
+  "arms-out",
+  "hands-on-hips",
+  "hand-on-hip",
+  "crossed-arms",
+  "point",
+  "stop-hand",
+  "hands-up",
+  "hand-to-head",
+  "reach",
+  "aim",
+  "ready",
+  "sit",
+  "sit-reach",
+  "crouch",
+  "lie",
+  "slump",
+] as const;
 export type Pose = (typeof POSES)[number];
 
 export interface PathPoint {
   x: number;
   z: number;
+  /** Height above the floor. Subject paths: where the feet are (missing = same as the point before). Free camera: lens height. */
+  y?: number;
+}
+
+/**
+ * Keys split a clip's time into sections. `keys` are sorted fractions (0..1) of the clip;
+ * each array of section values has keys.length + 1 entries.
+ */
+export interface MotionSection {
+  motion: ActionMotion;
+  pose: Pose;
+}
+export interface SpeedTiming {
+  keys: number[];
+  /** Relative pace per section: 0 holds, 1 is even, 2 covers twice the distance. */
+  speeds: number[];
+  /** Spacing preset per section (EASES in lib/keys): ease in & out, ease in, snap, overshoot… */
+  eases?: string[];
 }
 
 export interface ClipBase {
@@ -234,6 +332,35 @@ export interface ActionClip extends ClipBase {
   facing?: number;
   /** A mocap/keyframed clip to replace the procedural motion later (GLB/FBX URL). */
   clipUrl?: string;
+  /** Action timeline: keys divide the clip, each section plays its own motion and pose. */
+  motionKeys?: number[];
+  sections?: MotionSection[];
+  /** Path timeline: keys divide the path, each section has its own speed. */
+  timing?: SpeedTiming;
+  /** A UniMate / Blender motion job animating this clip. */
+  motionJob?: { id: string; status: "queued" | "running" | "succeeded" | "failed"; error?: string };
+  /** Objects only: who holds or carries it during this clip. Its own path is ignored while held. */
+  holder?: Holder;
+}
+
+/** Where a held object rides on its holder. */
+export const HOLD_PLACES = ["right-hand", "left-hand", "both-hands", "on-top"] as const;
+export type HoldPlace = (typeof HOLD_PLACES)[number];
+export interface Holder {
+  id: string; // character or object
+  at: HoldPlace;
+}
+
+/**
+ * A look override for a beat or a shot: lighting, colour and style changes on top of the global
+ * style frame and the set's own lighting. The prompt uses shot > beat > set.
+ */
+export interface Look {
+  lighting?: string;
+  /** Colour, grade or style change ("cooler, desaturated", "neon reflections"). */
+  grade?: string;
+  /** A reference picture for this look (sent with the set and cast pictures). */
+  refUrl?: string;
 }
 
 export interface DialogueClip extends ClipBase {
@@ -257,7 +384,7 @@ export interface SceneClip extends ClipBase {
 
 /* Camera system ------------------------------------------------------- */
 
-export const CAMERA_IDS = ["C1", "C2", "C3", "C4", "C5"] as const;
+export const CAMERA_IDS = ["C1", "C2", "C3", "C4", "C5", "C6"] as const;
 export type CameraId = (typeof CAMERA_IDS)[number];
 
 export const SHOT_SIZES = ["extreme-wide", "wide", "full", "medium", "medium-close", "close", "extreme-close"] as const;
@@ -314,12 +441,21 @@ export interface CameraParams {
   anchorId?: string;
   shoulder?: "left" | "right";
   lens?: number; // mm (35mm full-frame equivalent)
+  /** C6 free camera: its own path (x, y, z control points), travelled over the shot. */
+  path?: PathPoint[];
+  /** Spacing of the move: C6 along its path; other cameras along their dolly, truck, arc... */
+  timing?: SpeedTiming;
+  /** C6: focus keys; focusSections has focusKeys.length + 1 entries, blended at each key. */
+  focusKeys?: number[];
+  focusSections?: Focus[];
 }
 
 export interface ShotClip extends ClipBase {
   kind: "shot";
   shotId: string; // S01…
   params: CameraParams;
+  /** Lighting / style change for this shot only. */
+  look?: Look;
 }
 
 export type Clip = ActionClip | DialogueClip | SoundClip | SceneClip | ShotClip;
@@ -327,6 +463,8 @@ export type Clip = ActionClip | DialogueClip | SoundClip | SceneClip | ShotClip;
 export interface Mark {
   x: number;
   z: number;
+  /** Height of the subject's base above the floor (standing on a box, a hovering prop). */
+  y?: number;
   facing: number; // degrees
 }
 
@@ -340,6 +478,8 @@ export interface Beat {
   environmentId: string;
   /** Where each subject stands when the beat opens. */
   marks: Record<string, Mark>;
+  /** Lighting / style change for this beat (over the set's own lighting). */
+  look?: Look;
 }
 
 export interface Timeline {
@@ -363,18 +503,16 @@ export const VIDEO_MODELS = [
 ] as const;
 export type VideoModel = (typeof VIDEO_MODELS)[number]["id"];
 
-/** Models the render stage can generate with through the video aggregator. */
-export const GEN_MODELS = [
-  { id: "seedance", label: "Seedance", color: "#16b8a6" },
-  { id: "minimax", label: "MiniMax", color: "#8b6cf6" },
-] as const;
-export type GenModel = (typeof GEN_MODELS)[number]["id"];
+/** Video options the render stage generates with (MiniMax direct, Replicate): see lib/video-options.ts. */
+export type GenModel = string;
 
 export interface VideoJob {
   id: string; // our job id
   model: GenModel;
-  status: "queued" | "running" | "succeeded" | "failed";
+  /** needs_review: the paid submission could not be confirmed; check the provider dashboard. */
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "needs_review";
   credits: number;
+  refunded?: boolean;
   error?: string;
   createdAt: string;
 }
@@ -444,6 +582,8 @@ export interface Project {
   environments: Environment[];
   timeline: Timeline;
   render: RenderSettings;
+  /** Built-in samples only: replaced when the app ships a newer version. */
+  sampleVersion?: number;
 }
 
 /** Light structural validation for data crossing the network (server-side sync). */

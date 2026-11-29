@@ -1,9 +1,11 @@
 // Phase 5: split the film into render segments (≤ 10/15/30 s, cut on shot boundaries) and compile
 // each segment's timeline data into a prompt for a chosen video model.
 import { CAMERA_PRESETS, describeCamera, solveCamera } from "./camera";
-import { beatAt, environmentForBeat, lookupAt, subjectName, aspectRatio } from "./scene-state";
-import type { ActionClip, DialogueClip, Project, RenderSegment, ShotClip, SoundClip, VideoModel, Vec3 } from "./types";
+import { beatAt, environmentForBeat, lookupAt, subjectName, aspectRatio, subjectsInBeat } from "./scene-state";
+import type { ActionClip, Beat, DialogueClip, Environment, PlateCamera, Project, RenderSegment, ShotClip, SoundClip, VideoModel, Vec3 } from "./types";
 import { formatTime } from "./utils";
+import { describePacing, motionAt } from "./keys";
+import { holdSentence, MOTION_INFO, POSE_INFO } from "./motions";
 
 const EPS = 1e-6;
 
@@ -96,6 +98,209 @@ export function blockingWords(project: Project, shot: ShotClip, t: number): stri
   return lines;
 }
 
+
+/* ───────────────────────── Screen-space blocking over time ───────────────────────── */
+
+interface Screen {
+  x: number; // -1 (left edge) … 1 (right edge); beyond is off screen
+  depth: number; // metres along the lens axis
+  frac: number; // subject height / frame height
+  focusDist: number;
+}
+
+const progressIn = (shot: ShotClip, t: number) => (t - shot.start) / Math.max(0.01, shot.end - shot.start);
+
+/** Where a subject sits through a shot's camera at time t (undefined behind the camera). */
+export function screenOf(project: Project, shot: ShotClip, id: string, t: number): Screen | undefined {
+  const aspect = aspectRatio(project);
+  const lookup = lookupAt(project, t);
+  const cam = solveCamera(shot.params, lookup, progressIn(shot, t), aspect, t);
+  const s = lookup(id);
+  if (!cam || !s) return undefined;
+  const fwd = norm(sub(cam.target, cam.position));
+  const right = norm([-fwd[2], 0, fwd[0]]);
+  const tanV = Math.tan((cam.fov * Math.PI) / 360);
+  const centre: Vec3 = [s.position[0], s.position[1] + s.height * 0.6, s.position[2]];
+  const v = sub(centre, cam.position);
+  const depth = dot(v, fwd);
+  if (depth <= 0.1) return undefined;
+  return { x: dot(v, right) / (depth * tanV * aspect), depth, frac: s.height / (2 * depth * tanV), focusDist: Math.hypot(...sub(cam.target, cam.position)) };
+}
+
+const sideWord = (x: number) => (x < -1.05 ? "off-screen left" : x > 1.05 ? "off-screen right" : x < -0.33 ? "frame left" : x > 0.33 ? "frame right" : "centre frame");
+const planeWord = (s: Screen) => (s.depth < s.focusDist * 0.7 ? "foreground" : s.depth > s.focusDist * 1.5 ? "background" : "mid-ground");
+const placeWords = (s: Screen) => (Math.abs(s.x) > 1.05 ? sideWord(s.x) : `${sideWord(s.x)}, ${planeWord(s)}`);
+
+/** "about a third of the frame tall" */
+export function sizeWords(frac: number): string {
+  if (frac >= 1.1) return "larger than the frame (cropped)";
+  if (frac >= 0.85) return "filling the frame height";
+  if (frac >= 0.6) return "about two-thirds of the frame tall";
+  if (frac >= 0.42) return "about half the frame tall";
+  if (frac >= 0.26) return "about a third of the frame tall";
+  if (frac >= 0.16) return "about a fifth of the frame tall";
+  return "small in the frame";
+}
+
+/** How big the characters in frame read at time t: the framing the model must keep. */
+export function framingWords(project: Project, shot: ShotClip, t: number): string {
+  const ids = subjectsInBeat(project, beatAt(project, t)).filter((id) => project.characters.some((c) => c.id === id));
+  const seen = ids.map((id) => ({ id, s: screenOf(project, shot, id, t) })).filter((x): x is { id: string; s: Screen } => !!x.s && Math.abs(x.s.x) <= 1.05);
+  if (!seen.length) return "";
+  const groups = new Map<string, string[]>();
+  for (const { id, s } of seen) {
+    const w = sizeWords(s.frac);
+    groups.set(w, [...(groups.get(w) ?? []), subjectName(project, id)]);
+  }
+  return [...groups].map(([w, names]) => `${names.join(", ")} ${w}`).join("; ");
+}
+
+/**
+ * Every move inside a shot, read from the paths through that shot's camera: where it starts and
+ * ends on screen, who it passes in front of or behind, and its spacing. Edits to a path in the
+ * preview change these words directly.
+ */
+export function movementWords(project: Project, shot: ShotClip, from: number, to: number): string[] {
+  const out: string[] = [];
+  const beat = beatAt(project, from);
+  const others = subjectsInBeat(project, beat).filter((id) => project.characters.some((c) => c.id === id));
+  const moves = project.timeline.clips
+    .filter((c): c is ActionClip => c.kind === "action" && c.path.length > 0 && !c.holder && c.start < to - EPS && c.end > from + EPS)
+    .sort((a, b) => a.start - b.start);
+  for (const a of moves) {
+    const t0 = Math.max(a.start, from) + 0.01;
+    const t1 = Math.min(a.end, to) - 0.01;
+    const p0 = screenOf(project, shot, a.subjectId, t0);
+    const p1 = screenOf(project, shot, a.subjectId, t1);
+    if (!p0 || !p1) continue;
+    const name = subjectName(project, a.subjectId);
+    const crossings: string[] = [];
+    const N = 16;
+    const prev: Record<string, number> = {};
+    for (let i = 0; i <= N; i++) {
+      const t = t0 + ((t1 - t0) * i) / N;
+      const me = screenOf(project, shot, a.subjectId, t);
+      if (!me) continue;
+      for (const o of others) {
+        if (o === a.subjectId) continue;
+        const them = screenOf(project, shot, o, t);
+        if (!them || Math.abs(them.x) > 1.05) continue;
+        const d = me.x - them.x;
+        if (prev[o] !== undefined && Math.sign(prev[o]) !== Math.sign(d) && Math.abs(me.x) <= 1.1) {
+          const w = `passing ${me.depth < them.depth ? "in front of" : "behind"} ${subjectName(project, o)}`;
+          if (!crossings.includes(w)) crossings.push(w);
+        }
+        prev[o] = d;
+      }
+    }
+    const verb = MOTION_INFO[motionAt(a, 0.3).motion]?.prompt ?? "moves";
+    const start = Math.abs(p0.x) > 1.05 ? `enters from ${sideWord(p0.x)}` : `starts ${placeWords(p0)}`;
+    const toward = p1.depth < p0.depth * 0.7 ? ", coming towards the camera" : p1.depth > p0.depth * 1.4 ? ", going away from the camera" : "";
+    const end = a.end <= to + EPS ? (Math.abs(p1.x) > 1.05 ? `and exits ${sideWord(p1.x)}` : `and ends ${placeWords(p1)}`) : `and is still moving at the cut (${placeWords(p1)})`;
+    const pace = a.timing ? `; spacing: ${describePacing(a.timing)}` : "";
+    out.push(`${name} ${start}, ${verb}${toward}${crossings.length ? `, ${crossings.join(", ")}` : ""}, ${end}${pace}`);
+  }
+  return out;
+}
+
+/** Objects held or carried during a window, as sentences. */
+export function holdWords(project: Project, from: number, to: number): string[] {
+  const out: string[] = [];
+  for (const c of project.timeline.clips) {
+    if (c.kind !== "action" || !c.holder || !(c.start < to - EPS && c.end > from + EPS)) continue;
+    const w = holdSentence(subjectName(project, c.subjectId), subjectName(project, c.holder.id), c.holder.at);
+    if (!out.includes(w)) out.push(w);
+  }
+  return out;
+}
+
+/* ───────────────────────── Look (style and lighting per beat / shot) ───────────────────────── */
+
+export function lookFor(project: Project, beat: Beat | undefined, shot: ShotClip | undefined): { lighting: string; grade: string; refUrl?: string } {
+  const env = environmentForBeat(project, beat);
+  return {
+    lighting: shot?.look?.lighting || beat?.look?.lighting || env?.lighting || project.style.lighting,
+    grade: shot?.look?.grade || beat?.look?.grade || "",
+    refUrl: shot?.look?.refUrl || beat?.look?.refUrl,
+  };
+}
+
+/* ───────────────────────── Reference pictures and the set's perspective ───────────────────────── */
+
+export interface PromptRef {
+  label: string;
+  url: string;
+  kind: "frame" | "character" | "set" | "look" | "style";
+  /** Set pictures: the camera the picture was taken from. */
+  plate?: PlateCamera;
+}
+
+export function shotCameraAt(project: Project, shot: ShotClip | undefined, t: number) {
+  if (!shot) return undefined;
+  return solveCamera(shot.params, lookupAt(project, t), progressIn(shot, t), aspectRatio(project), t);
+}
+
+/** The set picture whose camera looks most like this shot's camera (front plate vs reverse angle). */
+export function nearestSetPicture(env: Environment | undefined, cam: { position: Vec3; target: Vec3 } | undefined): { name: string; url: string; plate?: PlateCamera } | undefined {
+  if (!env) return undefined;
+  const main = env.imageUrl ?? env.refUrl;
+  const options = [...(main ? [{ name: env.name, url: main, plate: env.plate }] : []), ...(env.views ?? []).map((v) => ({ name: `${env.name} (${v.name})`, url: v.url, plate: v.plate }))];
+  if (!options.length) return undefined;
+  if (!cam) return options[0];
+  const f = norm(sub(cam.target, cam.position));
+  const score = (o: (typeof options)[number]) => {
+    if (!o.plate) return 0.5;
+    const pf = norm(sub(o.plate.target, o.plate.position));
+    return 1 - dot(f, pf); // 0 same direction … 2 opposite
+  };
+  return options.reduce((best, o) => (score(o) < score(best) ? o : best), options[0]);
+}
+
+/** The pictures sent with a segment, in order. The prompt numbers them the same way. */
+export function segmentReferences(project: Project, segment: RenderSegment): PromptRef[] {
+  const d = collectSegment(project, segment);
+  const beat = project.timeline.beats.find((b) => b.id === segment.beatId) ?? beatAt(project, segment.start);
+  const env = environmentForBeat(project, beat);
+  const firstShot = shotsInRange(project, segment.start, segment.end)[0];
+  const refs: PromptRef[] = [];
+  for (const c of project.characters) {
+    const url = c.imageUrl ?? c.refUrl;
+    if (url && d.characters.some((x) => x.name === c.name)) refs.push({ label: c.name, url, kind: "character" });
+  }
+  const set = nearestSetPicture(env, shotCameraAt(project, firstShot, Math.max(segment.start, firstShot?.start ?? 0) + 0.01));
+  if (set) refs.push({ label: set.name, url: set.url, kind: "set", plate: set.plate });
+  const look = lookFor(project, beat, firstShot);
+  if (look.refUrl) refs.push({ label: "Look", url: look.refUrl, kind: "look" });
+  const style = project.style.imageUrl ?? project.style.refUrl;
+  if (style) refs.push({ label: "Style", url: style, kind: "style" });
+  return refs;
+}
+
+/** How this shot's camera differs from the camera of the set picture, so the model can re-project the set. */
+export function perspectiveWords(plate: PlateCamera | undefined, cam: { position: Vec3; target: Vec3; fov: number } | undefined): string {
+  if (!plate || !cam) return "";
+  const pf = norm(sub(plate.target, plate.position));
+  const cf = norm(sub(cam.target, cam.position));
+  const yaw = ((Math.atan2(cf[0], cf[2]) - Math.atan2(pf[0], pf[2])) * 180) / Math.PI;
+  const d = ((yaw + 540) % 360) - 180;
+  const right: Vec3 = norm([-pf[2], 0, pf[0]]);
+  const move = sub(cam.position, plate.position);
+  const lateral = dot(move, right);
+  const ahead = dot(move, [pf[0], 0, pf[2]]);
+  const up = move[1];
+  const bits: string[] = [];
+  if (Math.abs(d) > 135) bits.push("the reverse angle (looking back the other way)");
+  else if (Math.abs(d) > 10) bits.push(`turned about ${Math.round(Math.abs(d))}° to the ${d > 0 ? "left" : "right"}`);
+  else bits.push("looking the same way");
+  if (Math.abs(lateral) > 0.4) bits.push(`${Math.abs(lateral).toFixed(1)} m to the ${lateral > 0 ? "right" : "left"}`);
+  if (Math.abs(ahead) > 0.5) bits.push(`${Math.abs(ahead).toFixed(1)} m ${ahead > 0 ? "further in" : "further back"}`);
+  if (Math.abs(up) > 0.25) bits.push(`${Math.abs(up).toFixed(1)} m ${up > 0 ? "higher" : "lower"}`);
+  const lens = Math.round(12 / Math.tan((cam.fov * Math.PI) / 360));
+  const plateLens = Math.round(plate.lens);
+  if (Math.abs(lens - plateLens) > 4) bits.push(`on a ${lens} mm lens instead of ${plateLens} mm`);
+  return `Compared with the set picture's camera, this shot is ${bits.join(", ")}: keep the set's layout exactly and change only the perspective.`;
+}
+
 /* ───────────────────────── Prompt compilation ───────────────────────── */
 
 export interface SegmentData {
@@ -109,13 +314,42 @@ export interface SegmentData {
     from: number;
     to: number;
     camera: string;
+    /** On-screen size of the characters at the start of the shot. */
+    framing: string;
     blocking: string[];
+    /** Moves read from the paths through this shot's camera (crossings, entries, exits, spacing). */
+    movement: string[];
+    /** Objects held or carried in this shot. */
+    holds: string[];
+    /** Lighting and grade for this shot (shot > beat > set). */
+    look: { lighting: string; grade: string };
+    /** Where the shot's camera stands relative to the set picture's camera. */
+    perspective: string;
+    /** True when every acting character plays a real motion clip (the previz carries the motion). */
+    detailed: boolean;
     actions: { at: number; who: string; text: string }[];
     dialogue: { at: number; who: string; delivery: string; text: string }[];
     sounds: { at: number; text: string }[];
   }[];
   ambience: string[];
   scriptAction: string[];
+}
+
+/** An action in words: label, what the body does (motion + end pose), notes and spacing. */
+function actionText(a: ActionClip): string {
+  const bits = [a.label];
+  const m = MOTION_INFO[a.motion]?.prompt;
+  if (m && !["idle", "walk", "run"].includes(a.motion)) bits.push(m);
+  const pose = POSE_INFO[a.pose]?.prompt;
+  if (pose && a.pose !== "stand") bits.push(`ending ${pose}`);
+  if (a.sections?.length) {
+    const seq = a.sections.map((x) => MOTION_INFO[x.motion]?.prompt ?? x.motion).filter((x, i, arr) => arr.indexOf(x) === i);
+    if (seq.length > 1) bits.push(`then ${seq.slice(1).join(", then ")}`);
+  }
+  if (a.pathNote && a.pathNote !== "—" && a.pathNote !== "Holds position") bits.push(`path: ${a.pathNote}`);
+  if (a.motionNote && a.motionNote !== a.label && a.motionNote !== a.motion) bits.push(`motion: ${a.motionNote}`);
+  if (a.timing && a.path.length) bits.push(`spacing: ${describePacing(a.timing)}`);
+  return bits.join("; ");
 }
 
 const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number) => aStart < bEnd - EPS && aEnd > bStart + EPS;
@@ -138,21 +372,27 @@ export function collectSegment(project: Project, segment: RenderSegment): Segmen
   const shotClips = shotsInRange(project, start, end);
   const windows = shotClips.length ? shotClips.map((s) => ({ shot: s as ShotClip | undefined, from: Math.max(start, s.start), to: Math.min(end, s.end) })) : [{ shot: undefined, from: start, to: end }];
 
+  const setPicture = nearestSetPicture(env, shotCameraAt(project, shotClips[0], Math.max(start, shotClips[0]?.start ?? start) + 0.01));
   const shots = windows.map(({ shot, from, to }) => {
     const inWin = <T extends { start: number; end: number }>(xs: T[]) => xs.filter((x) => overlaps(x.start, x.end, from, to)).sort((a, b) => a.start - b.start);
     const at = (t: number) => Math.max(0, Math.max(t, from) - start);
+    const acting = inWin(actions).filter((a) => project.characters.some((c) => c.id === a.subjectId));
     return {
       id: shot?.shotId ?? "—",
       from: from - start,
       to: to - start,
       camera: shot ? describeCamera(shot.params, name) : "Camera: wide establishing view.",
+      framing: shot && shot.params.focus.part === "full" ? framingWords(project, shot, from + 0.01) : "",
       blocking: shot ? blockingWords(project, shot, from + 0.01) : [],
-      actions: inWin(actions).map((a) => {
-        const bits = [a.label];
-        if (a.pathNote && a.pathNote !== "—" && a.pathNote !== "Holds position") bits.push(`path: ${a.pathNote}`);
-        if (a.motionNote && a.motionNote !== a.label && a.motionNote !== a.motion) bits.push(`motion: ${a.motionNote}`);
-        return { at: at(a.start), who: name(a.subjectId), text: bits.join("; ") };
-      }),
+      movement: shot ? movementWords(project, shot, from, to) : [],
+      holds: holdWords(project, from, to),
+      look: lookFor(project, beat, shot),
+      perspective: shot ? perspectiveWords(setPicture?.plate, shotCameraAt(project, shot, from + 0.01)) : "",
+      detailed: acting.length > 0 && acting.every((a) => !!a.clipUrl),
+      // Held props are described once, as Props (holds).
+      actions: inWin(actions)
+        .filter((a) => !a.holder)
+        .map((a) => ({ at: at(a.start), who: name(a.subjectId), text: actionText(a) })),
       dialogue: inWin(dialogue).map((d) => ({ at: at(d.start), who: name(d.characterId), delivery: d.delivery, text: d.text })),
       sounds: [
         ...inWin(sounds).map((x) => ({ at: at(x.start), text: x.text })),
@@ -180,26 +420,75 @@ export function collectSegment(project: Project, segment: RenderSegment): Segmen
   };
 }
 
+const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+
 const AVOID = "No on-screen text, captions, subtitles or watermarks. Keep every character on-model and consistent between shots. No extra characters.";
 
-export function compilePrompt(project: Project, segment: RenderSegment, model: VideoModel): string {
+const REF_KIND: Record<PromptRef["kind"], string> = {
+  frame: "the first frame of the 3D block-out (composition and camera)",
+  character: "character sheet",
+  set: "the set",
+  look: "the look (lighting and colour) for this part",
+  style: "the overall style",
+};
+
+/** The reference pictures and the previz, named the way the studio writes them (@Image1, @Video1). */
+export function referenceLines(refs: PromptRef[], video: boolean, detailed: boolean): string[] {
+  const out: string[] = [];
+  if (refs.length) out.push(`References: ${refs.map((r, i) => `@Image${i + 1} is ${r.kind === "character" ? `${r.label}'s ${REF_KIND.character}` : r.kind === "set" ? `${REF_KIND.set} (${r.label})` : REF_KIND[r.kind]}`).join("; ")}.`);
+  if (video)
+    out.push(
+      detailed
+        ? "@Video1 is the 3D animatic of this shot: follow its camera, lens, framing, set layout, timing and body motion closely, and restyle it into the final look."
+        : "@Video1 is the 3D block-out of this shot: copy its camera, lens, framing, set layout, where everyone stands and when they move. Its bodies are placeholders holding poses, so animate everyone naturally and expressively as described. Objects carried in hands are not shown in it; add them as described.",
+    );
+  return out;
+}
+
+/** The extra per-shot lines every prompt style carries. */
+function shotExtras(s: SegmentData["shots"][number], baseLighting: string): string[] {
+  const out: string[] = [];
+  if (s.framing) out.push(`Framing: ${s.framing}.`);
+  if (s.movement.length) out.push(`Movement: ${s.movement.join(". ")}.`);
+  if (s.holds.length) out.push(`Props: ${s.holds.join(". ")}.`);
+  if (s.look.lighting && s.look.lighting !== baseLighting) out.push(`Lighting for this shot: ${s.look.lighting}.`);
+  if (s.look.grade) out.push(`Look: ${s.look.grade}.`);
+  if (s.perspective) out.push(s.perspective);
+  return out;
+}
+
+export interface CompileOptions {
+  /** The pictures actually sent, in order (default: every reference the segment has). */
+  refs?: PromptRef[];
+  /** Whether the previz video is sent with the prompt (default: when the segment has one). */
+  video?: boolean;
+}
+
+export function compilePrompt(project: Project, segment: RenderSegment, model: VideoModel, opts: CompileOptions = {}): string {
   const d = collectSegment(project, segment);
   const dur = Math.round(d.duration * 10) / 10;
   const aspect = project.aspect;
   const cast = d.characters.map((c) => `${c.name}: ${c.look}`);
   const env = d.environment;
+  const refs = opts.refs ?? segmentReferences(project, segment);
+  const video = opts.video ?? !!segment.previzUrl;
+  const refLines = referenceLines(refs, video, d.shots.every((s) => s.detailed));
+  const baseLighting = env?.lighting ?? "";
+  const lightLine = d.shots[0]?.look.lighting ? `Lighting: ${d.shots[0].look.lighting}.` : "";
 
   if (model === "veo" || model === "sora") {
     // Shot-by-shot with spoken lines in quotes; both models generate synced audio.
     const lines: string[] = [];
     lines.push(`${project.style.prompt}`);
     lines.push(`Format: ${aspect}, ${dur} seconds, ${d.shots.length} shot${d.shots.length > 1 ? "s" : ""} with hard cuts.`);
-    if (env) lines.push(`Setting — ${env.name}: ${env.description} Lighting: ${env.lighting}. Mood: ${env.mood}.`);
+    lines.push(...refLines);
+    if (env) lines.push(`Setting — ${env.name}: ${env.description} ${lightLine} Mood: ${env.mood}.`);
     if (cast.length) lines.push(`Characters — ${cast.join(" | ")}`);
     d.shots.forEach((s, i) => {
       lines.push("");
       lines.push(`Shot ${i + 1} (${formatTime(s.from)}–${formatTime(s.to)}): ${s.camera}`);
       if (s.blocking.length) lines.push(`Blocking: ${s.blocking.join("; ")}.`);
+      lines.push(...shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting));
       if (s.actions.length) lines.push(`Action: ${s.actions.map((a) => `${a.who} — ${a.text}`).join(". ")}.`);
       for (const dl of s.dialogue) lines.push(`${dl.who}${dl.delivery ? `, ${dl.delivery},` : ""} says: "${dl.text}"`);
       if (s.sounds.length) lines.push(`Sound: ${s.sounds.map((x) => x.text).join("; ")}.`);
@@ -213,11 +502,12 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
     // Compact, visual-first; these models do not take dialogue/audio well.
     const parts: string[] = [];
     parts.push(`${aspect}, ${dur}s. ${project.style.prompt}`);
-    if (env) parts.push(`${env.name}: ${env.description}`);
+    parts.push(...refLines);
+    if (env) parts.push(`${env.name}: ${env.description} ${lightLine}`.trim());
     if (cast.length) parts.push(cast.join(". "));
     d.shots.forEach((s, i) => {
-      const acts = s.actions.map((a) => `${a.who} ${a.text.split(";")[0].toLowerCase()}`).join("; ");
-      parts.push(`${d.shots.length > 1 ? `Shot ${i + 1}: ` : ""}${s.camera} ${acts ? `${acts}.` : ""} ${s.dialogue.length ? `Characters talk animatedly (${s.dialogue.length} line${s.dialogue.length > 1 ? "s" : ""}).` : ""}`.trim());
+      const acts = s.actions.map((a) => `${a.who} ${lowerFirst(a.text.split(";")[0])}`).join("; ");
+      parts.push(`${d.shots.length > 1 ? `Shot ${i + 1}: ` : ""}${s.camera} ${shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting).join(" ")} ${acts ? `${acts}.` : ""} ${s.dialogue.length ? `Characters talk animatedly (${s.dialogue.length} line${s.dialogue.length > 1 ? "s" : ""}).` : ""}`.replace(/\s+/g, " ").trim());
     });
     parts.push(AVOID);
     const text = parts.join("\n");
@@ -244,14 +534,16 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
       handheld: "[Shake]",
     };
     const parts: string[] = [`${project.style.prompt} ${aspect}, ${dur}s.`];
-    if (env) parts.push(`${env.name}: ${env.description}`);
+    parts.push(...refLines);
+    if (env) parts.push(`${env.name}: ${env.description} ${lightLine}`.trim());
     if (cast.length) parts.push(cast.join(" | "));
     const shots = shotsInRange(project, segment.start, segment.end);
     d.shots.forEach((s, i) => {
       const tag = TAG[shots[i]?.params.motion ?? "static"] ?? "[Static shot]";
-      const acts = s.actions.map((a) => `${a.who} ${a.text.split(";")[0].toLowerCase()}`).join("; ");
+      const acts = s.actions.map((a) => `${a.who} ${lowerFirst(a.text.split("; path:")[0])}`).join("; ");
       const lines = s.dialogue.map((x) => `${x.who} (${x.delivery}) says "${x.text}"`).join(" ");
-      parts.push(`${tag} ${s.camera} ${acts}. ${lines}`.trim());
+      const extra = [s.blocking.length ? `Blocking: ${s.blocking.join("; ")}.` : "", ...shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting)].filter(Boolean).join(" ");
+      parts.push(`${tag} ${s.camera} ${extra} ${acts}. ${lines}`.replace(/\s+/g, " ").trim());
     });
     parts.push(AVOID);
     return parts.join("\n");
@@ -259,11 +551,12 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
 
   if (model === "seedance") {
     const parts: string[] = [`${project.style.prompt} ${aspect}, ${dur}s.`];
-    if (env) parts.push(`Scene: ${env.name}. ${env.description}`);
+    parts.push(...refLines);
+    if (env) parts.push(`Scene: ${env.name}. ${env.description} ${lightLine}`.trim());
     if (cast.length) parts.push(`Cast: ${cast.join(" | ")}`);
     parts.push(
       d.shots
-        .map((s) => `${s.camera} ${s.actions.map((a) => `${a.who} — ${a.text}`).join(". ")} ${s.dialogue.map((x) => `${x.who}: "${x.text}"`).join(" ")}`.trim())
+        .map((s) => `${s.camera} ${shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting).join(" ")} ${s.actions.map((a) => `${a.who} — ${a.text}`).join(". ")} ${s.dialogue.map((x) => `${x.who}: "${x.text}"`).join(" ")}`.replace(/\s+/g, " ").trim())
         .join(" [cut] "),
     );
     parts.push(AVOID);
@@ -274,13 +567,20 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
   const out: string[] = [];
   out.push(`STYLE: ${project.style.prompt}`);
   out.push(`FORMAT: ${aspect} · ${dur}s · ${d.shots.length} shot(s)`);
-  if (env) out.push(`SETTING: ${env.name} — ${env.description} | Lighting: ${env.lighting} | Mood: ${env.mood}`);
+  if (refLines.length) out.push(`REFERENCES:\n${refLines.map((l) => `- ${l}`).join("\n")}`);
+  if (env) out.push(`SETTING: ${env.name} — ${env.description} | Lighting: ${d.shots[0]?.look.lighting ?? env.lighting} | Mood: ${env.mood}`);
   if (cast.length) out.push(`CAST:\n${cast.map((c) => `- ${c}`).join("\n")}`);
   if (d.props.length) out.push(`PROPS:\n${d.props.map((p) => `- ${p.name}: ${p.description}`).join("\n")}`);
   d.shots.forEach((s, i) => {
     out.push(`\nSHOT ${i + 1} · ${s.id} · ${formatTime(s.from)}–${formatTime(s.to)}`);
     out.push(`CAMERA: ${s.camera}`);
+    if (s.framing) out.push(`FRAMING: ${s.framing}`);
     if (s.blocking.length) out.push(`BLOCKING: ${s.blocking.join("; ")}`);
+    if (s.movement.length) out.push(`MOVEMENT:\n${s.movement.map((m) => `  - ${m}`).join("\n")}`);
+    if (s.holds.length) out.push(`PROPS: ${s.holds.join(". ")}`);
+    if (s.look.lighting !== (d.shots[0]?.look.lighting ?? "")) out.push(`LIGHTING: ${s.look.lighting}`);
+    if (s.look.grade) out.push(`LOOK: ${s.look.grade}`);
+    if (s.perspective) out.push(`PERSPECTIVE: ${s.perspective}`);
     const ts = (t: number) => `[${formatTime(t)}]`;
     if (s.actions.length) out.push(`ACTION:\n${s.actions.map((a) => `  ${ts(a.at)} ${a.who} — ${a.text}`).join("\n")}`);
     if (s.dialogue.length) out.push(`DIALOGUE:\n${s.dialogue.map((a) => `  ${ts(a.at)} ${a.who.toUpperCase()}${a.delivery ? ` (${a.delivery})` : ""}: "${a.text}"`).join("\n")}`);

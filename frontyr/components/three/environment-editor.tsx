@@ -3,20 +3,24 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { ContactShadows, GizmoHelper, GizmoViewport, OrbitControls, PivotControls } from "@react-three/drei";
-import { Euler, Matrix4, Quaternion, Vector3 } from "three";
+import { Euler, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import type { Character, Environment, SceneObject, Vec3 } from "@/lib/types";
+import type { Character, Environment, PlateCamera, SceneObject, Vec3 } from "@/lib/types";
+import { lensToFov } from "@/lib/camera";
 import { Stage } from "./stage";
 import { PrimitiveMesh } from "./primitive";
-import { Mannequin } from "./mannequin";
+import { CharacterBody } from "./rigged";
 
 const DEG = Math.PI / 180;
 export const AXIS_COLORS: [string, string, string] = ["#ff7a59", "#7ab82b", "#3ba7f5"];
 
-export type ViewPreset = "persp" | "front" | "top" | "side";
+/** "plate": look through the camera a set picture was taken from (to line the block-out up with it). */
+export type ViewPreset = "persp" | "front" | "top" | "side" | "plate";
 export interface EditorHandle {
   snapshot: (maxW?: number) => string;
   setView: (v: ViewPreset) => void;
+  /** The current view as a plate camera (position, target, lens). */
+  getCamera: () => PlateCamera;
 }
 
 function Selected({ obj, onCommit }: { obj: SceneObject; onCommit: (patch: Pick<SceneObject, "position" | "rotation" | "scale">) => void }) {
@@ -64,20 +68,35 @@ function Selected({ obj, onCommit }: { obj: SceneObject; onCommit: (patch: Pick<
   );
 }
 
-function ViewRig({ preset, size, controls }: { preset: ViewPreset; size: [number, number]; controls: React.RefObject<OrbitControlsImpl | null> }) {
-  const camera = useThree((s) => s.camera);
+/** Sets a camera lens (outside the component, where three.js objects are driven imperatively). */
+function setFov(camera: PerspectiveCamera, fov: number) {
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+}
+
+function ViewRig({ preset, size, controls, plate }: { preset: ViewPreset; size: [number, number]; controls: React.RefObject<OrbitControlsImpl | null>; plate?: PlateCamera }) {
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
   useEffect(() => {
+    if (preset === "plate" && plate) {
+      camera.position.set(...plate.position);
+      setFov(camera, lensToFov(plate.lens));
+      controls.current?.target.set(...plate.target);
+      controls.current?.update();
+      return;
+    }
     const r = Math.max(size[0], size[1]);
-    const pos: Record<ViewPreset, Vec3> = { persp: [r * 0.55, r * 0.5, r * 0.9], front: [0, 1.5, r * 1.05], top: [0, r * 1.4, 0.01], side: [r * 1.05, 1.5, 0] };
-    camera.position.set(...pos[preset]);
+    const pos: Record<Exclude<ViewPreset, "plate">, Vec3> = { persp: [r * 0.55, r * 0.5, r * 0.9], front: [0, 1.5, r * 1.05], top: [0, r * 1.4, 0.01], side: [r * 1.05, 1.5, 0] };
+    camera.position.set(...pos[preset === "plate" ? "front" : preset]);
+    setFov(camera, 45);
     controls.current?.target.set(0, preset === "top" ? 0 : 0.8, 0);
     controls.current?.update();
-  }, [preset, size, camera, controls]);
+  }, [preset, size, camera, controls, plate]);
   return null;
 }
 
-function Snapshotter({ handle, setView }: { handle: React.Ref<EditorHandle>; setView: (v: ViewPreset) => void }) {
+function Snapshotter({ handle, setView, controls }: { handle: React.Ref<EditorHandle>; setView: (v: ViewPreset) => void; controls: React.RefObject<OrbitControlsImpl | null> }) {
   const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
   useImperativeHandle(handle, () => ({
     snapshot: (maxW = 768) => {
       const src = gl.domElement;
@@ -89,6 +108,11 @@ function Snapshotter({ handle, setView }: { handle: React.Ref<EditorHandle>; set
       return c.toDataURL("image/jpeg", 0.82);
     },
     setView,
+    getCamera: () => {
+      const r2 = (v: number) => Math.round(v * 100) / 100;
+      const t = controls.current?.target ?? new Vector3(0, 0.8, 0);
+      return { position: [r2(camera.position.x), r2(camera.position.y), r2(camera.position.z)], target: [r2(t.x), r2(t.y), r2(t.z)], lens: Math.round(12 / Math.tan((camera.fov * DEG) / 2)) };
+    },
   }));
   return null;
 }
@@ -104,8 +128,10 @@ export const EnvironmentEditor = forwardRef<
     view: ViewPreset;
     onViewChange: (v: ViewPreset) => void;
     showCast: boolean;
+    /** The picture camera the "plate" view looks through. */
+    plate?: PlateCamera;
   }
->(function EnvironmentEditor({ env, characters, selectedId, onSelect, onCommit, view, onViewChange, showCast }, ref) {
+>(function EnvironmentEditor({ env, characters, selectedId, onSelect, onCommit, view, onViewChange, showCast, plate }, ref) {
   const controls = useRef<OrbitControlsImpl | null>(null);
   const selected = env.objects.find((o) => o.id === selectedId);
   const hide = useMemo(() => new Set(selected ? [selected.id] : []), [selected]);
@@ -116,17 +142,17 @@ export const EnvironmentEditor = forwardRef<
       {showCast
         ? characters.map((c, i) => (
             <group key={c.id} position={[(i - (characters.length - 1) / 2) * 1.2, 0, Math.min(env.size[1] / 2 - 0.6, 2.4)]}>
-              <Mannequin blockout={c.blockout} opacity={0.55} />
+              <CharacterBody character={c} opacity={0.55} />
             </group>
           ))
         : null}
       <ContactShadows position={[0, 0.003, 0]} opacity={0.25} scale={Math.max(...env.size)} blur={2.5} far={3} />
       <OrbitControls ref={controls} makeDefault enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI / 2 - 0.02} minDistance={1.5} maxDistance={60} />
-      <ViewRig preset={view} size={env.size} controls={controls} />
+      <ViewRig preset={view} size={env.size} controls={controls} plate={plate} />
       <GizmoHelper alignment="bottom-right" margin={[54, 54]} onUpdate={() => onViewChange("persp")}>
         <GizmoViewport axisColors={AXIS_COLORS} labelColor="#fff" />
       </GizmoHelper>
-      <Snapshotter handle={ref} setView={onViewChange} />
+      <Snapshotter handle={ref} setView={onViewChange} controls={controls} />
     </Canvas>
   );
 });

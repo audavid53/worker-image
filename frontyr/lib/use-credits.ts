@@ -5,18 +5,31 @@ import { create } from "zustand";
 interface CreditsState {
   balance: number | null;
   video: boolean;
-  prices: { image: number; videoPerSecond: Record<string, number> } | null;
+  /** Video options this server has keys for (lib/video-options.ts ids). */
+  videoOptions: string[];
+  images: { openai: boolean; nanoBanana: boolean; free: boolean };
+  billing: boolean;
+  audio: boolean;
+  tripo: boolean;
+  motion: { unimate: boolean; blender: boolean };
+  prices: { image: number; imageNanoBanana: number; imageFree: number; audioVoice: number; audioSfx: number; model3d: number; rig3d: number; motionUnimate: number; motionBlender: number; videoPerSecond: Record<string, number> } | null;
   refresh: () => void;
 }
 
 export const useCreditsStore = create<CreditsState>((set) => ({
   balance: null,
   video: false,
+  videoOptions: [],
+  images: { openai: false, nanoBanana: false, free: true },
+  billing: false,
+  audio: false,
+  tripo: false,
+  motion: { unimate: false, blender: false },
   prices: null,
   refresh: () => {
     fetch("/api/credits", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && set({ balance: d.balance, video: d.video, prices: d.prices }))
+      .then((d) => d && set({ balance: d.balance, video: d.video, videoOptions: d.videoOptions ?? [], images: d.images ?? { openai: false, nanoBanana: false, free: true }, billing: !!d.billing, audio: !!d.audio, tripo: !!d.tripo, motion: d.motion ?? { unimate: false, blender: false }, prices: d.prices }))
       .catch(() => {});
   },
 }));

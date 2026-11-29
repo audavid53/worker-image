@@ -3,8 +3,17 @@ import type { NextConfig } from "next";
 const isDev = process.env.NODE_ENV !== "production";
 
 // Content Security Policy: the app talks only to itself; AI and storage calls happen server-side.
-// Images may come from Unsplash (marketing), data:/blob: (generated + uploads) and the storage bucket.
-const storageHost = process.env.NEXT_PUBLIC_MEDIA_HOST ? ` https://${process.env.NEXT_PUBLIC_MEDIA_HOST}` : "";
+// Images may come from Unsplash (marketing), data:/blob: (generated + uploads) and Supabase Storage.
+// /media/* redirects to signed Supabase Storage URLs, and the browser uploads there directly.
+const supabaseOrigin = (() => {
+  try {
+    const u = new URL(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "");
+    return u.protocol === "https:" ? u.origin : "";
+  } catch {
+    return "";
+  }
+})();
+const storageHost = supabaseOrigin ? ` ${supabaseOrigin}` : "";
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,

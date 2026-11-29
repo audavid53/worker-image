@@ -1,0 +1,77 @@
+import { z } from "zod";
+import { HttpError } from "./server/errors";
+import { clipSeconds, MAX_CLIP_SECONDS, MIN_CLIP_SECONDS, VIDEO_OPTION_IDS, VIDEO_OPTIONS, type VideoOptionInfo } from "./video-options";
+
+// Request validation and the per-model request body (pure, unit-tested in tests/video.test.ts).
+
+const mediaUrl = z.string().regex(/^\/media\/[a-zA-Z0-9_-]+\/[a-z0-9-]+\/[0-9a-f-]{36}\.(png|jpg|webp)$/, "references must be uploaded images");
+export const VideoRequest = z.object({
+  projectId: z.string().max(64),
+  segmentId: z.string().max(80),
+  option: z.enum(VIDEO_OPTION_IDS),
+  seconds: z.number().min(MIN_CLIP_SECONDS).max(MAX_CLIP_SECONDS).transform(clipSeconds),
+  aspect: z.enum(["9:16", "16:9", "1:1"]),
+  prompt: z.string().trim().min(10).max(12_000),
+  previzUrl: z.string().regex(/^\/media\/[a-zA-Z0-9_-]+\/video\/[0-9a-f-]{36}\.(mp4|webm)$/, "the previz must be uploaded").optional(),
+  referenceImageUrls: z.array(mediaUrl).max(9),
+  seed: z.number().int().min(0).max(2 ** 32 - 1).optional(),
+  requestKey: z.string().regex(/^[\w-]{8,128}$/),
+});
+export type VideoRequestT = z.infer<typeof VideoRequest>;
+
+/** How each model names its references in the prompt (the studio may write @Image1, @Video1). */
+function refWords(prompt: string, family: string) {
+  const sub = (img: string, vid: string) => prompt.replace(/@Image(\d+)/g, img).replace(/@Video(\d+)/g, vid);
+  switch (family) {
+    case "seedance":
+      return sub("[Image$1]", "[Video$1]");
+    case "kling":
+      return sub("@image_$1", "@video_$1");
+    case "omni":
+      return sub("reference image $1", "the input video");
+    default:
+      return sub("reference image $1", "reference video $1");
+  }
+}
+
+const PROMPT_LIMIT: Record<string, number> = { minimax: 7000, kling: 12000 };
+
+export function providerInput(input: VideoRequestT, images: string[], videos: string[]) {
+  const option: VideoOptionInfo = VIDEO_OPTIONS[input.option];
+  if (input.referenceImageUrls.length > option.images) throw new HttpError(400, `${option.label} takes up to ${option.images} pictures.`);
+  const prompt = refWords(input.prompt, option.family);
+  const max = PROMPT_LIMIT[option.family] ?? 4000;
+  if (prompt.length > max) throw new HttpError(400, `${option.label} prompts must be ${max} characters or fewer. Switch the prompt style or shorten the sequence.`);
+  const seconds = input.seconds;
+  const v = videos.length ? videos : undefined;
+  const im = images.length ? images : undefined;
+  const seed = input.seed ?? 0;
+  const body: Record<string, unknown> = (() => {
+    switch (option.family) {
+      case "minimax":
+        // Reference-to-video: pictures and the previz video together (no first/last frame in this mode).
+        return {
+          content: [
+            { type: "text", text: prompt },
+            ...images.map((url) => ({ type: "image_url", image_url: { url }, role: "reference_image" })),
+            ...videos.map((url) => ({ type: "video_url", video_url: { url }, role: "reference_video" })),
+          ],
+          duration: seconds,
+          resolution: option.resolution,
+          ratio: input.aspect,
+        };
+      case "omni":
+        // Edits the previz itself; editing a video takes no pictures.
+        return { prompt, video: v?.[0], reference_images: v ? undefined : images, resolution: option.resolution, aspect_ratio: input.aspect === "9:16" ? "9:16" : "16:9", duration: v ? undefined : seconds };
+      case "h3lite":
+        return { prompt, duration: seconds, resolution: option.resolution, ratio: input.aspect, reference_image_urls: images, reference_video_urls: v };
+      case "pruna":
+        return { prompt, image: im, video: v, duration: Math.max(5, seconds), resolution: option.resolution, aspect_ratio: input.aspect, mode: "cost", prompt_upsampler: "turbo", seed };
+      case "kling":
+        return { prompt, duration: Math.max(3, seconds), reference_images: images, reference_videos: v, aspect_ratio: input.aspect };
+      default:
+        return { prompt, reference_images: images, reference_videos: v, duration: seconds, resolution: option.resolution, aspect_ratio: input.aspect, generate_audio: true, seed };
+    }
+  })();
+  return { provider: option.provider, model: option.model, input: body };
+}

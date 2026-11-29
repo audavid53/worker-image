@@ -10,7 +10,11 @@ import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { useProjects } from "@/lib/store";
-import { ACTION_MOTIONS, BLOCKOUT_KINDS, type ActionMotion, type Character, type Project } from "@/lib/types";
+import { ACTION_MOTIONS, BLOCKOUT_KINDS, RIG_BODIES, type ActionMotion, type Character, type Project } from "@/lib/types";
+import { rigFor } from "@/lib/rig";
+import { useCredits } from "@/lib/use-credits";
+import { cn } from "@/lib/utils";
+import { usePendingModels } from "../timeline/add-subject";
 import { BlockoutGlyph } from "../blockout-glyph";
 import { IMAGE_3D_TABS, ImageActions, ImageView, PillTabs, useImageActions } from "../media-card";
 
@@ -194,7 +198,7 @@ function CharacterSheet({ project, c, onClose }: { project: Project; c: Characte
   const actions = useImageActions({
     kind: "character",
     title: c.name,
-    prompt: `${c.prompt}. ${c.appearance}`,
+    prompt: c.prompt || c.appearance,
     style: project.style.prompt || project.style.look,
     aspect: sheetAspect(project),
     imageUrl: c.imageUrl,
@@ -218,7 +222,7 @@ function CharacterSheet({ project, c, onClose }: { project: Project; c: Characte
         <div className="relative -mx-1 h-72 overflow-hidden rounded-[24px] bg-brand-50">
           {tab === "3d" ? (
             <>
-              <CharacterPreview blockout={c.blockout} motion={motion} />
+              <CharacterPreview blockout={c.blockout} model={c.model} motion={motion} />
               <div className="no-scrollbar absolute inset-x-2 bottom-2 flex gap-1 overflow-x-auto">
                 {ACTION_MOTIONS.slice(0, 9).map((m) => (
                   <Chip key={m} active={motion === m} color={c.color} onClick={() => setMotion(m)} className="bg-white/90 capitalize backdrop-blur">
@@ -232,7 +236,7 @@ function CharacterSheet({ project, c, onClose }: { project: Project; c: Characte
           )}
           <PillTabs value={tab} onChange={setTab} options={IMAGE_3D_TABS} className="absolute left-3 top-3" />
         </div>
-        <ImageActions actions={actions} hasImage={!!(c.imageUrl || c.refUrl)} />
+        <ImageActions actions={actions} hasImage={!!(c.imageUrl || c.refUrl)} onPromptChange={(p) => set((x) => void (x.prompt = p))} />
 
         <div>
           <Label>Role</Label>
@@ -257,8 +261,19 @@ function CharacterSheet({ project, c, onClose }: { project: Project; c: Characte
         <CopyBox label="Used in every render prompt" text={`${c.name}: ${c.prompt}`} />
 
         <div className="space-y-2 rounded-[22px] bg-muted p-3">
-          <p className="text-sm font-extrabold">Block-out body</p>
-          <p className="text-xs text-muted-foreground">Simple shapes stand in for the final model. Swap in a rigged GLB or mocap later — the timeline and cameras don&apos;t change.</p>
+          <p className="text-sm font-extrabold">Body</p>
+          <p className="text-xs text-muted-foreground">People use a rigged body from the library, so generated motion (UniMate) works on them. Pick Block-out for primitive shapes. Colours, height and build apply to either.</p>
+          <div className="grid grid-cols-5 gap-1.5">
+            {RIG_BODIES.map((b) => {
+              const on = (rigFor(c.blockout) ?? "none") === b.id;
+              return (
+                <button key={b.id} onClick={() => set((x) => ((x.blockout.rig = b.id), b.id !== "none" && (x.blockout.kind = "humanoid")))} className={cn("rounded-[14px] py-2 text-[11.5px] font-extrabold transition", on ? "text-white shadow" : "bg-white")} style={on ? { background: c.color } : { color: c.color }}>
+                  {b.label}
+                </button>
+              );
+            })}
+          </div>
+          <TripoModel project={project} c={c} />
           <Segmented value={c.blockout.kind} onChange={(v) => set((x) => void (x.blockout.kind = v))} options={BLOCKOUT_KINDS.map((k) => ({ value: k, label: k }))} />
           <Segmented value={c.blockout.build} onChange={(v) => set((x) => void (x.blockout.build = v))} options={(["slim", "average", "stocky"] as const).map((k) => ({ value: k, label: k }))} />
           <div className="grid grid-cols-2 gap-2">
@@ -335,5 +350,54 @@ function StyleSheet({ project, open, onClose }: { project: Project; open: boolea
         <CopyBox label="Prepended to every render prompt" text={s.prompt} />
       </div>
     </Sheet>
+  );
+}
+
+/** Generate this character as a textured 3D model with Tripo (from its picture or its prompt), then rig it for motion. */
+function TripoModel({ project, c }: { project: Project; c: Character }) {
+  const update = useProjects((s) => s.update);
+  const { tripo, prices } = useCredits();
+  const [busy, setBusy] = useState(false);
+  usePendingModels(project);
+  const set = (fn: (x: Character) => void) => update(project.id, (d) => fn(d.characters.find((x) => x.id === c.id)!));
+  const picture = [c.imageUrl, c.refUrl].find((u) => u?.startsWith("/media/"));
+  const start = async (body: Record<string, unknown>, rig: boolean) => {
+    setBusy(true);
+    try {
+      const r = await api<{ job: { id: string } }>("/api/model3d", body);
+      set((x) => void (x.model = rig ? { ...x.model!, taskId: r.job.id, rigging: true } : { url: "", source: "tripo", taskId: r.job.id }));
+      toast(rig ? "Rigging the model with Tripo…" : "Tripo is building the model. It appears here in a few minutes.", "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Tripo failed to start", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pending = !!c.model?.taskId;
+  return (
+    <div className="space-y-2 rounded-[18px] bg-white p-3">
+      <p className="text-[12px] font-extrabold">Tripo 3D model {c.model?.url ? (c.model.rigged ? "· rigged" : "· ready") : ""}</p>
+      {pending ? (
+        <p className="flex items-center gap-2 text-[12px] font-semibold text-muted-foreground">
+          <CircleNotch weight="bold" className="size-4 animate-spin" /> {c.model?.rigging ? "Rigging…" : "Building the model…"}
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="sm" variant="secondary" disabled={busy || !tripo} onClick={() => start({ prompt: c.prompt || c.appearance || c.name, imageUrl: picture }, false)}>
+            <Sparkle weight="fill" /> {c.model?.url ? "Rebuild" : picture ? "From picture" : "From prompt"} · {prices?.model3d ?? 24}
+          </Button>
+          {c.model?.url && !c.model.rigged && c.model.jobId ? (
+            <Button size="sm" variant="secondary" disabled={busy || !tripo} onClick={() => start({ rigFrom: c.model!.jobId }, true)}>
+              Rig for motion · {prices?.rig3d ?? 12}
+            </Button>
+          ) : c.model?.url ? (
+            <Button size="sm" variant="ghost" onClick={() => set((x) => void (x.model = undefined))}>
+              Use the body instead
+            </Button>
+          ) : null}
+        </div>
+      )}
+      {!tripo ? <p className="text-[11px] text-muted-foreground">Needs Google sign-in plus TRIPO_API_KEY and Supabase storage on the server.</p> : null}
+    </div>
   );
 }

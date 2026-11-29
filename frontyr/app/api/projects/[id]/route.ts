@@ -10,7 +10,7 @@ const Body = ProjectEnvelope.passthrough();
 async function owner() {
   const user = await requireUser();
   if (user.guest) throw new HttpError(403, "Sign in with Google to sync projects.");
-  if (!features.db) throw new HttpError(501, "Cloud sync is not configured (DATABASE_URL).");
+  if (!features.db) throw new HttpError(501, "Cloud sync is not configured (SUPABASE_URL, SUPABASE_SECRET_KEY).");
   return user;
 }
 

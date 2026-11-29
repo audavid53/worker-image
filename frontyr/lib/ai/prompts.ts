@@ -16,7 +16,8 @@ Write a VISUAL SCRIPT in the Frontyr format:
    - dialogue blocks: the spoken words only in "text", the speakers' keys in "speakers", and in "delivery" the action they perform while saying it (how they move and feel).
    Do not write separate sound cues: describe actions vividly enough that their sounds are obvious.
    Times are absolute seconds from the start; blocks are contiguous; dialogue overlaps the action it plays over. Aim for ~2.5 spoken words per second.
-Match the requested length and format. A skit lands a punchline in the last beat; a story has a clear setup, turn and payoff.`;
+Match the requested length and format. A skit lands a punchline in the last beat; a story has a clear setup, turn and payoff.
+For skits: each beat stays in one set; write action blocks one shot at a time and say how characters enter ("sprints in from off-screen left"), who passes in front of whom, what each holds and hands over, and the pose each line is delivered in ("hand on hip", "hands up"). A running gag escalates (small, bigger, absurd) and the cliffhanger reverses it.`;
 
 export const CAST_INSTRUCTIONS = `${DIRECTOR_CORE}
 
@@ -43,18 +44,36 @@ Return the FULL object list. Keep every untouched object exactly as it was, incl
 
 export const VISION_INSTRUCTIONS = `${ENVIRONMENT_INSTRUCTIONS}
 
-You are a VISION CHECK. Image 1 is the reference concept frame for this set. Image 2 is a snapshot of the current 3D block-out from the default camera.
+You are a VISION CHECK. Image 1 is the reference concept frame for this set. Image 2 is a snapshot of the current 3D block-out, taken from the reference picture's own camera when one is set (otherwise from the default front camera), so shapes should line up with the picture.
 Compare composition, object placement, proportions and colour. Score the match 0–10, explain the biggest differences in notes (max 4 short bullets in one string), and return the FULL corrected object list (keep ids for existing objects, null for new ones).`;
+
+/**
+ * The directing skill for comedy skits, learned from the measured Lab short (docs/reference-lab-short.md)
+ * and the block-out test (docs/blockout-for-video-models.md). The timeline it produces is a 3D
+ * block-out that a video model copies for camera, framing, positions and timing; the acting itself
+ * reaches the model as words, so motions and poses must be named precisely.
+ */
+export const DIRECTING_SKILL = `How a professionally directed skit is put together (apply these by default):
+- Shots are not action beats. A 60 s skit has about 20 shots: long masters (5–10 s) for the set-up and the payoff, short 1–3 s coverage in between. Cut on dialogue and on action; a line may run across a cut.
+- Coverage is a pattern. Give each set one MASTER (C1, low, centred, 18–24 mm wide lens, everyone full-figure at about a third of the frame tall) and return to it. Cover exchanges with over-the-shoulder PAIRS (C5 one way, then the reverse). Use CLOSE inserts (C3, hands) for props changing hands, catches and reveals.
+- Only a few shots move, each for a reason: a slow push to end a scene (spacing: smooth, after a hold), a truck to follow attention from one character to another, an arc to add energy, a SNAP pull-back to land a comic reveal. Never move the camera at a constant speed unless it is mechanical.
+- Characters ENTER from off-screen (start the path outside the frame) and arrive fast: spacing overshoot or ease-out, then hold. Darts are snap. Carts and robots are linear. Jumps and dives use a path with height: ease-out rising, ease-in falling, after an anticipation.
+- Every action names a precise motion and an end pose (the render holds poses, so the pose is the acting the model sees): hand on hip for attitude, stop hand to refuse, hands up to startle, hand to head when unsure, arms out to block, point to call out, slump for disappointment.
+- Props that are picked up, handed over, carried or balanced use holder (right-hand, left-hand, both-hands, on-top). A hand-over is two actions on the prop with different holders. A prop stays where it was let go.
+- One set per beat. If the lighting or wardrobe changes (a darkened room, a glow, swim wear), give the beat a look instead of a new set.`;
 
 export const TIMELINE_INSTRUCTIONS = `${DIRECTOR_CORE}
 
+${DIRECTING_SKILL}
+
 Break the approved script into a DIRECTOR'S TIMELINE, one entry per beat (beatIndex is 0-based):
-- marks: where each character (and any animated prop that matters) stands when the beat opens, in set coordinates (metres, floor y=0, camera default looks from +z to -z). facing in degrees: 0 faces +z (towards camera), 90 faces +x, -90 faces -x, 180 faces away.
-- actions: for every character/prop, timed actions with an owner, a 2–5 word verb-first label, a motion (from the list), an end pose, the sound the action itself makes ("—" if none), pathNote (where it travels, in words), motionNote (speed, holds, easing), and path: the world XZ points it travels through during the action (empty if it stays put). Paths must avoid set objects and stay inside the set.
+- marks: where each character (and any animated prop that matters) stands when the beat opens, in set coordinates (metres, floor y=0, camera default looks from +z to -z). facing in degrees: 0 faces +z (towards camera), 90 faces +x, -90 faces -x, 180 faces away. A character who enters later starts off-screen.
+- actions: for every character/prop, timed actions with an owner, a 2–5 word verb-first label, a motion (from the list), an end pose, the sound the action itself makes ("—" if none), pathNote (where it travels, in words), motionNote (speed, holds, easing), path: the world XZ points it travels through during the action (empty if it stays put), spacing for any path, and holder for props in hands or on top of something. Paths must avoid set objects and stay inside the set.
 - shots: cover the beat continuously with camera shots using five reusable cameras:
   C1 Wide (sizes extreme-wide/wide/full), C2 Medium (full/medium/medium-close), C3 Close-up (medium-close/close/extreme-close), C4 POV (anchor = whose eyes), C5 Over-the-shoulder (anchor = whose shoulder is in the foreground, focus = who we look at).
-  Every shot has a focus (subjects + part: full/upper/face/hands/feet), size, angle (relative to the focus subject's facing), height, frame (where the subject sits), motion (+ amount 0–1) and optionally an endFocus for moves that re-frame to a second subject.
-  Open scenes wide, cut to coverage on dialogue, use OTS for exchanges, close-ups for reactions and reveals.
+  Every shot has a focus (subjects + part: full/upper/face/hands/feet), size, angle (relative to the focus subject's facing), height, frame (where the subject sits), motion (+ amount 0–1), spacing for a moving camera, an optional lens, and optionally an endFocus for moves that re-frame to a second subject.
+  For a master whose characters face each other, focus the set piece they stand at (it keeps the camera square to the set).
+- look: only for beats whose lighting or wardrobe differs from the set.
 - sfx: timed sound effects not already attached to an action.
 Use only the subject ids you are given. Times are absolute seconds and must stay inside each beat.`;
 

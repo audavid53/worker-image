@@ -10,7 +10,8 @@ import { Badge } from "@/components/ui/chip";
 import { toast } from "@/components/ui/toast";
 import { useProjects } from "@/lib/store";
 import { useMe } from "@/lib/use-me";
-import { labShortProject } from "@/lib/samples";
+import { PaymentReturn } from "./top-up";
+import { LAB_SAMPLE_VERSION, labShortProject } from "@/lib/samples";
 import { PHASES } from "@/lib/types";
 import { api } from "@/lib/api";
 import { pullRemoteProjects } from "@/lib/sync";
@@ -27,7 +28,8 @@ export function StudioHome() {
 
   const openSample = () => {
     const p = labShortProject();
-    if (!projects[p.id]) put(p);
+    // An older copy of the sample is replaced by the current one.
+    if (projects[p.id]?.sampleVersion !== LAB_SAMPLE_VERSION) put(p);
     router.push(`/studio/${p.id}`);
   };
 
@@ -38,6 +40,7 @@ export function StudioHome() {
 
   return (
     <div className="mx-auto min-h-dvh max-w-[520px] px-5 pb-32 pt-[max(env(safe-area-inset-top),16px)]">
+      <PaymentReturn />
       <header className="flex items-center justify-between">
         <Wordmark />
         <div className="flex items-center gap-2">

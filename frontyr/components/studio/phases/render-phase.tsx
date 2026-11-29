@@ -33,12 +33,14 @@ import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api, uploadFile } from "@/lib/api";
 import { CAMERA_PRESETS } from "@/lib/camera";
-import { buildSegments, collectSegment, compilePrompt, shotsInRange } from "@/lib/render";
+import { buildSegments, collectSegment, compilePrompt, segmentReferences, shotsInRange, type PromptRef } from "@/lib/render";
+import { promptPack } from "@/lib/prompt-pack";
 import { aspectRatio } from "@/lib/scene-state";
 import { useProjects } from "@/lib/store";
 import { useEditor } from "@/lib/editor-store";
 import { useCredits } from "@/lib/use-credits";
-import { GEN_MODELS, VIDEO_MODELS, type GenModel, type MusicClip, type Project, type RenderSegment, type TextOverlay, type VideoJob } from "@/lib/types";
+import { VIDEO_MODELS, type MusicClip, type Project, type RenderSegment, type TextOverlay, type VideoJob } from "@/lib/types";
+import { clipSeconds, MAX_CLIP_SECONDS, VIDEO_OPTIONS, videoOption, type VideoOptionId } from "@/lib/video-options";
 import { cn, formatTime, uid } from "@/lib/utils";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
 import { Lanes, type LaneItem } from "../render/lanes";
@@ -98,7 +100,12 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   const [progress, setProgress] = useState(0);
   const [exportUrl, setExportUrl] = useState<{ url: string; name: string } | null>(null);
   const { chunk, model } = project.render;
-  const genModel: GenModel = project.render.genModel ?? "seedance";
+  // Only offer the models this server has keys for; older projects stored "seedance" / "minimax".
+  const offered = (credits.videoOptions.length ? credits.videoOptions : Object.keys(VIDEO_OPTIONS)) as VideoOptionId[];
+  const stored = videoOption(project.render.genModel);
+  const genModel: VideoOptionId = offered.includes(stored) ? stored : offered[0];
+  const genInfo = VIDEO_OPTIONS[genModel];
+  const pending = (s?: RenderSegment) => s?.job?.status === "running" || s?.job?.status === "queued";
 
   const segments = useMemo(() => buildSegments(project, chunk, project.render.segments), [project, chunk]);
   const duration = Math.max(1, ...segments.map((s) => s.end));
@@ -125,18 +132,18 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   const patchMusic = (id: string, fn: (x: MusicClip) => void) => update(project.id, (d) => fn((d.render.music ??= []).find((x) => x.id === id)!));
 
   /* ── Poll running video jobs ── */
-  const running = segments.filter((s) => s.job && (s.job.status === "queued" || s.job.status === "running"));
+  const running = segments.filter((s) => pending(s));
   const runningKey = running.map((s) => s.job!.id).join(",");
   useEffect(() => {
     if (!runningKey) return;
     const iv = setInterval(async () => {
       for (const s of running) {
         try {
-          const r = await api<{ job: { status: VideoJob["status"]; videoUrl: string | null; error: string | null } }>(`/api/video/jobs/${s.job!.id}`);
+          const r = await api<{ job: { status: VideoJob["status"]; videoUrl: string | null; error?: string; refunded?: boolean } }>(`/api/video/jobs/${s.job!.id}`);
           if (r.job.status !== s.job!.status || r.job.videoUrl) {
-            saveSegment(s.id, { job: { ...s.job!, status: r.job.status, error: r.job.error ?? undefined }, ...(r.job.videoUrl ? { videoUrl: r.job.videoUrl } : {}) });
+            saveSegment(s.id, { job: { ...s.job!, status: r.job.status, error: r.job.error, refunded: r.job.refunded }, ...(r.job.videoUrl ? { videoUrl: r.job.videoUrl } : {}) });
             if (r.job.status === "succeeded") toast("A sequence finished rendering", "success");
-            if (r.job.status === "failed") toast(`Render failed — credits refunded. ${r.job.error ?? ""}`, "error");
+            if (r.job.status === "failed" || r.job.status === "cancelled") toast(`Render ${r.job.status}. Credits refunded. ${r.job.error ?? ""}`, "error");
           }
         } catch {
           /* keep polling */
@@ -157,7 +164,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
       const vid = await uploadFile(new File([blob], `previz-${s.id}.${mime.includes("mp4") ? "mp4" : "webm"}`, { type: mime }), "video");
       const img = await uploadFile(dataUrlToFile(firstFrame, `frame-${s.id}.jpg`), "image");
       saveSegment(s.id, { previzUrl: vid.url, frameUrl: img.url });
-      toast(vid.local ? "Previz captured on this device. Add R2 storage so the video model can use it." : "Previz captured and attached.", "success");
+      toast(vid.local ? "Previz captured on this device. Connect Supabase storage so the video model can use it." : "Previz captured and attached.", "success");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Capture failed", "error");
     } finally {
@@ -165,32 +172,35 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     }
   };
 
-  const references = (s: RenderSegment) => {
-    const data = collectSegment(project, s);
-    const names = new Set(data.characters.map((c) => c.name));
-    const chars = project.characters.filter((c) => names.has(c.name)).map((c) => ({ label: c.name, url: c.imageUrl ?? c.refUrl }));
-    const env = project.environments.find((e) => e.name === data.environment?.name);
-    return [...chars, { label: env?.name ?? "Set", url: env?.imageUrl ?? env?.refUrl }, { label: "Style", url: project.style.imageUrl ?? project.style.refUrl }].filter((r): r is { label: string; url: string } => !!r.url);
-  };
+  // Characters, the set picture nearest each shot's camera, the beat/shot look and the style frame.
+  const references = (s: RenderSegment) => segmentReferences(project, s);
 
   const generate = async (s: RenderSegment) => {
     setBusy(`gen:${s.id}`);
     try {
-      const refs = references(s).map((r) => r.url).filter((u) => u.startsWith("https://") || u.startsWith("data:image/"));
+      // Providers fetch only uploaded media. The previz frame leads the pictures when the model can't take the previz video.
+      const uploaded = (u?: string) => !!u && u.startsWith("/media/");
+      const sendVideo = !!genInfo.video && uploaded(s.previzUrl);
+      // The prompt names the pictures in the order they are sent, so build that list once.
+      const frame: PromptRef[] = !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: s.frameUrl!, kind: "frame" }] : [];
+      const sent = [...frame, ...references(s).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
       const r = await api<{ job: VideoJob }>("/api/video/generate", {
         projectId: project.id,
         segmentId: s.id,
-        model: genModel,
-        duration: chunk,
+        option: genModel,
+        seconds: clipSeconds(s.end - s.start),
         aspect: project.aspect,
-        prompt: compilePrompt(project, s, genModel),
-        startFrameUrl: s.frameUrl && (s.frameUrl.startsWith("https://") || s.frameUrl.startsWith("data:image/")) ? s.frameUrl : undefined,
-        previzUrl: s.previzUrl?.startsWith("https://") ? s.previzUrl : undefined,
-        referenceImageUrls: refs.slice(0, 6),
+        prompt: compilePrompt(project, s, genInfo.prompt, { refs: sent, video: sendVideo }),
+        previzUrl: sendVideo ? s.previzUrl : undefined,
+        referenceImageUrls: sent.map((r) => r.url),
+        // One key per segment + model + content: a double tap never pays twice.
+        requestKey: `${s.id}-${genModel}-${Math.round(s.start * 10)}-${Math.round(s.end * 10)}-${s.previzUrl?.slice(-12) ?? "np"}-${Date.now().toString(36).slice(0, -3)}`.replace(/[^\w-]/g, "_").slice(0, 128),
       });
       saveSegment(s.id, { job: r.job });
       setPanel(null);
-      toast(`Rendering with ${GEN_MODELS.find((m) => m.id === genModel)?.label} — ${r.job.credits} credits.`, "success");
+      if (r.job.status === "failed") toast(`${genInfo.label} refused the request. Credits refunded. ${r.job.error ?? ""}`, "error");
+      else if (r.job.status === "needs_review") toast(r.job.error ?? "Submission could not be confirmed. Check the provider dashboard before retrying.", "error");
+      else toast(`Rendering with ${genInfo.label}: ${r.job.credits} credits.`, "success");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Generation failed", "error");
     } finally {
@@ -253,6 +263,15 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     a.click();
   };
 
+  const downloadPack = () => {
+    const pack = promptPack(project, window.location.origin);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([pack.bytes as BlobPart], { type: "application/zip" }));
+    a.download = pack.name;
+    a.click();
+    toast("Prompt package downloaded.", "success");
+  };
+
   const toggle = (p: PanelId) => setPanel((cur) => (cur === p ? null : p));
 
   /* ── Lanes ── */
@@ -309,11 +328,14 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
       { id: "music", label: "Music", icon: MusicNotes, color: "#8b6cf6", onClick: () => musicInput.current?.click() },
       { id: "text", label: "Text", icon: TextAa, color: "#f25ca2", onClick: addText },
       { id: "style", label: "Prompt style", icon: VideoCamera, color: "#3ba7f5", active: panel === "style", onClick: () => toggle("style") },
+      { id: "pack", label: "Prompt pack", icon: DownloadSimple, color: "#16b8a6", onClick: downloadPack },
       { id: "export", label: "Export", icon: Export, color: "#ff7a59", disabled: !!busy, onClick: doExport },
     ];
   }
 
-  const cost = (credits.prices?.videoPerSecond[genModel] ?? (genModel === "seedance" ? 4 : 5)) * chunk;
+  const segSeconds = seg ? clipSeconds(seg.end - seg.start) : chunk;
+  const tooLong = !!seg && seg.end - seg.start > MAX_CLIP_SECONDS + 0.05;
+  const cost = Math.ceil(genInfo.creditsPerSecond * segSeconds);
   const panelTitle: Record<string, string> = { generate: "Generate this sequence", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Text overlay", volume: "Music volume", export: "Export ready" };
 
   return (
@@ -379,19 +401,26 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
         <ToolPanel open={!!panel} title={panel ? panelTitle[panel] : ""} onClose={() => setPanel(null)} tone="#16b8a6">
           {panel === "generate" && seg ? (
             <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                {GEN_MODELS.map((m) => (
-                  <button key={m.id} onClick={() => update(project.id, (d) => void (d.render.genModel = m.id))} className={cn("rounded-[18px] p-3 text-left transition", genModel === m.id ? "text-white shadow-md" : "")} style={{ background: genModel === m.id ? m.color : `${m.color}18`, color: genModel === m.id ? undefined : m.color }}>
-                    <VideoCamera weight="fill" className="size-6" />
-                    <span className="mt-1 block text-[14px] font-extrabold">{m.label}</span>
-                    <span className={cn("text-[11px]", genModel === m.id ? "text-white/85" : "text-foreground/60")}>{chunk}s · {(credits.prices?.videoPerSecond[m.id] ?? (m.id === "seedance" ? 4 : 5)) * chunk} credits</span>
-                  </button>
-                ))}
+              <div className="no-scrollbar -mx-4 flex snap-x gap-2 overflow-x-auto px-4">
+                {offered.map((id) => {
+                  const m = VIDEO_OPTIONS[id];
+                  const on = genModel === id;
+                  return (
+                    <button key={id} onClick={() => update(project.id, (d) => void (d.render.genModel = id))} className={cn("w-[150px] shrink-0 snap-start rounded-[18px] p-3 text-left transition", on ? "text-white shadow-md" : "")} style={{ background: on ? m.color : `${m.color}18`, color: on ? undefined : m.color }}>
+                      <VideoCamera weight="fill" className="size-6" />
+                      <span className="mt-1 block text-[14px] font-extrabold leading-tight">{m.label}</span>
+                      <span className={cn("block text-[11px]", on ? "text-white/85" : "text-foreground/60")}>
+                        {m.resolution} · {segSeconds}s · {Math.ceil(m.creditsPerSecond * segSeconds)} credits
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+              <p className="text-[11px] leading-snug text-muted-foreground">{genInfo.note}</p>
               <div className="space-y-1.5">
                 <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted-foreground">Sent with the prompt</p>
                 <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
-                  <Attachment label="Previz" url={seg.frameUrl} ok={!!seg.previzUrl} hint={seg.previzUrl ? (seg.previzUrl.startsWith("https://") ? "3D motion ref" : "local only") : "tap Capture previz"} icon={<Record weight="fill" className="size-5" />} />
+                  <Attachment label="Previz" url={seg.frameUrl} ok={!!seg.previzUrl} hint={seg.previzUrl ? (seg.previzUrl.startsWith("/media/") ? (genInfo.video ? "3D motion ref" : "first frame only") : "local only") : "tap Capture previz"} icon={<Record weight="fill" className="size-5" />} />
                   {references(seg).map((r) => (
                     <Attachment key={r.label} label={r.label} url={r.url} ok hint="reference" icon={<ImageIcon weight="fill" className="size-5" />} />
                   ))}
@@ -400,16 +429,18 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
               <div className="flex flex-wrap gap-1">
                 {shotsInRange(project, seg.start, seg.end).map((sh) => (
                   <span key={sh.id} className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white" style={{ background: CAMERA_PRESETS[sh.params.camera].color }}>
-                    {sh.shotId} {sh.params.camera}
+                    {sh.shotId} {CAMERA_PRESETS[sh.params.camera].short}
                   </span>
                 ))}
               </div>
-              {seg.job?.status === "failed" ? <p className="rounded-xl bg-red-50 p-2 text-xs font-semibold text-red-600">Last attempt failed: {seg.job.error}. Credits were refunded.</p> : null}
-              <Button variant="primary" size="lg" className="w-full" disabled={!!busy || seg.job?.status === "running" || seg.job?.status === "queued"} onClick={() => generate(seg)}>
-                {busy === `gen:${seg.id}` || seg.job?.status === "running" || seg.job?.status === "queued" ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />}
-                {seg.job?.status === "running" || seg.job?.status === "queued" ? "Rendering…" : `Generate ${chunk}s · ${cost} credits`}
+              {seg.job?.status === "failed" || seg.job?.status === "cancelled" ? <p className="rounded-xl bg-red-50 p-2 text-xs font-semibold text-red-600">Last attempt {seg.job.status}: {seg.job.error}. Credits were refunded.</p> : null}
+              {seg.job?.status === "needs_review" ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">{seg.job.error} The {seg.job.credits} credits are held until it is checked.</p> : null}
+              {tooLong ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">Video models render up to {MAX_CLIP_SECONDS}s per clip. Set the sequence length to 10s or 15s to generate this one.</p> : null}
+              <Button variant="primary" size="lg" className="w-full" disabled={!!busy || pending(seg) || tooLong || !credits.video} onClick={() => generate(seg)}>
+                {busy === `gen:${seg.id}` || pending(seg) ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />}
+                {pending(seg) ? "Rendering…" : `Generate ${segSeconds}s · ${cost} credits`}
               </Button>
-              {!credits.video ? <p className="text-center text-[11px] text-muted-foreground">Connect your video API (VIDEO_API_BASE / VIDEO_API_KEY) to generate. Until then, copy the prompt or replace with your own render.</p> : null}
+              {!credits.video ? <p className="text-center text-[11px] text-muted-foreground">Video needs Google sign-in plus Supabase and a MiniMax or Replicate key on the server. Until then, copy the prompt or replace with your own render.</p> : null}
             </div>
           ) : null}
           {panel === "prompt" && seg ? (
@@ -455,8 +486,11 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
                   {m.label}
                 </Chip>
               ))}
-              <Button variant="soft" className="mt-2 w-full" onClick={exportPlan}>
-                <DownloadSimple weight="fill" /> Export the full plan (JSON)
+              <Button variant="soft" className="mt-2 w-full" onClick={downloadPack}>
+                <DownloadSimple weight="fill" /> Download the prompt package (ZIP)
+              </Button>
+              <Button variant="ghost" className="w-full" onClick={exportPlan}>
+                Export the full plan (JSON)
               </Button>
             </div>
           ) : null}

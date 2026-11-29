@@ -60,9 +60,9 @@ function Animated({ project, id }: { project: Project; id: string }) {
     const t = useEditor.getState().t;
     const s = subjectAt(project, id, t);
     if (!s || !ref.current) return;
-    ref.current.position.set(s.position[0], obj ? s.position[1] + obj.scale[1] / 2 : 0, s.position[2]);
+    ref.current.position.set(s.position[0], s.position[1] + (obj ? obj.scale[1] / 2 : 0), s.position[2]);
     ref.current.rotation.y = s.facing * DEG;
-    st.current = { motion: s.moving ? "walk" : (s.action?.motion ?? "idle"), pose: s.action?.pose ?? "stand", progress: s.actionProgress, speed: s.speed, time: t };
+    st.current = { motion: s.moving ? "walk" : s.motion, pose: s.pose, progress: s.actionProgress, speed: s.speed, time: t };
   });
   return (
     <group ref={ref}>
@@ -94,9 +94,9 @@ function Subjects({ project }: { project: Project }) {
 }
 
 export function CameraSquares({ project, shot, onPick, size = 58, gap = 6 }: { project: Project; shot: ShotClip; onPick: (id: CameraId) => void; size?: number; gap?: number }) {
-  const width = size * 5 + gap * 4;
+  const width = size * CAMERA_IDS.length + gap * (CAMERA_IDS.length - 1);
   return (
-    <div className="relative" style={{ width, height: size + 16 }}>
+    <div className="relative" style={{ width, height: size }}>
       <div className="absolute left-0 top-0" style={{ width, height: size }}>
         <Canvas dpr={[1, 1.5]} gl={{ antialias: true, alpha: true }} style={{ width, height: size }} flat>
           <Subjects project={project} />
@@ -112,12 +112,12 @@ export function CameraSquares({ project, shot, onPick, size = 58, gap = 6 }: { p
             type="button"
             onClick={() => onPick(id)}
             aria-pressed={active}
-            aria-label={`${id} ${p.name}`}
+            aria-label={p.name}
             className={cn("absolute top-0 flex flex-col items-center rounded-[14px] transition active:scale-95", active ? "ring-[3px]" : "ring-2 ring-white/70")}
             style={{ left: i * (size + gap), width: size, height: size, ["--tw-ring-color" as string]: active ? p.color : undefined }}
           >
-            <span className="absolute -bottom-4 rounded-full px-1.5 py-px text-[9.5px] font-extrabold text-white shadow" style={{ background: p.color }}>
-              {id} {p.short}
+            <span className="absolute bottom-0.5 left-0.5 rounded-full px-1 text-[8.5px] font-extrabold leading-[13px] text-white" style={{ background: `${p.color}cc` }}>
+              {p.short}
             </span>
           </button>
         );
