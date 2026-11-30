@@ -20,6 +20,9 @@ It has no dependencies and no database.
 
 - Vercel project `paystack-router`, deployed from this folder (not Git-connected, so redeploy after changes).
 - **Status page:** `https://aesyr-paystack-router.vercel.app`: health, the webhook URL to copy, each connected project with a live reachability check and the rules that send it events. It refreshes every 30 s.
+
+  ![Status page](docs/status-page.png)
+
 - **Paystack webhook URL:** `https://aesyr-paystack-router.vercel.app/api/paystack`
 - Routes: `frontyr` → `https://frontyr-beta.vercel.app/api/billing/webhook`.
 - Runs with `VERIFY_AT_DESTINATION=true` (frontyr's key is a write-only Vercel secret). To verify at the router too, add `PAYSTACK_SECRET_KEY` to the project and redeploy.
