@@ -40,7 +40,7 @@ import { useProjects } from "@/lib/store";
 import { useEditor } from "@/lib/editor-store";
 import { useCredits } from "@/lib/use-credits";
 import { VIDEO_MODELS, type MusicClip, type Project, type RenderSegment, type TextOverlay, type VideoJob } from "@/lib/types";
-import { clipSeconds, MAX_CLIP_SECONDS, VIDEO_OPTIONS, videoOption, type VideoOptionId } from "@/lib/video-options";
+import { clipSeconds, MAX_CLIP_SECONDS, perSecond, supports, VIDEO_OPTIONS, videoOption, type VideoMode, type VideoOptionId } from "@/lib/video-options";
 import { cn, formatTime, uid } from "@/lib/utils";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
 import { Lanes, type LaneItem } from "../render/lanes";
@@ -105,6 +105,9 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   const stored = videoOption(project.render.genModel);
   const genModel: VideoOptionId = offered.includes(stored) ? stored : offered[0];
   const genInfo = VIDEO_OPTIONS[genModel];
+  // First-frame mode only where the option offers it (options without a video input always start from a frame).
+  const canChooseMode = !!genInfo.video && supports(genModel, "frame");
+  const videoMode: VideoMode = canChooseMode && project.render.videoMode === "frame" ? "frame" : "reference";
   const pending = (s?: RenderSegment) => s?.job?.status === "running" || s?.job?.status === "queued";
 
   const segments = useMemo(() => buildSegments(project, chunk, project.render.segments), [project, chunk]);
@@ -180,21 +183,24 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     try {
       // Providers fetch only uploaded media. The previz frame leads the pictures when the model can't take the previz video.
       const uploaded = (u?: string) => !!u && u.startsWith("/media/");
-      const sendVideo = !!genInfo.video && uploaded(s.previzUrl);
+      const frameMode = videoMode === "frame";
+      if (frameMode && !uploaded(s.frameUrl)) throw new Error("First-frame mode needs the previz captured (and uploaded) first.");
+      const sendVideo = !frameMode && !!genInfo.video && uploaded(s.previzUrl);
       // The prompt names the pictures in the order they are sent, so build that list once.
       const frame: PromptRef[] = !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: s.frameUrl!, kind: "frame" }] : [];
-      const sent = [...frame, ...references(s).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
+      const sent = frameMode ? frame : [...frame, ...references(s).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
       const r = await api<{ job: VideoJob }>("/api/video/generate", {
         projectId: project.id,
         segmentId: s.id,
         option: genModel,
         seconds: clipSeconds(s.end - s.start),
         aspect: project.aspect,
-        prompt: compilePrompt(project, s, genInfo.prompt, { refs: sent, video: sendVideo }),
+        prompt: compilePrompt(project, s, genInfo.prompt, { refs: sent, video: sendVideo, frame: frameMode }),
+        mode: videoMode,
         previzUrl: sendVideo ? s.previzUrl : undefined,
         referenceImageUrls: sent.map((r) => r.url),
         // One key per segment + model + content: a double tap never pays twice.
-        requestKey: `${s.id}-${genModel}-${Math.round(s.start * 10)}-${Math.round(s.end * 10)}-${s.previzUrl?.slice(-12) ?? "np"}-${Date.now().toString(36).slice(0, -3)}`.replace(/[^\w-]/g, "_").slice(0, 128),
+        requestKey: `${s.id}-${genModel}-${videoMode[0]}-${Math.round(s.start * 10)}-${Math.round(s.end * 10)}-${s.previzUrl?.slice(-12) ?? "np"}-${Date.now().toString(36).slice(0, -3)}`.replace(/[^\w-]/g, "_").slice(0, 128),
       });
       saveSegment(s.id, { job: r.job });
       setPanel(null);
@@ -335,7 +341,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
 
   const segSeconds = seg ? clipSeconds(seg.end - seg.start) : chunk;
   const tooLong = !!seg && seg.end - seg.start > MAX_CLIP_SECONDS + 0.05;
-  const cost = Math.ceil(genInfo.creditsPerSecond * segSeconds);
+  const cost = Math.ceil(perSecond(genModel, videoMode) * segSeconds - 1e-9);
   const panelTitle: Record<string, string> = { generate: "Generate this sequence", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Text overlay", volume: "Music volume", export: "Export ready" };
 
   return (
@@ -410,18 +416,35 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
                       <VideoCamera weight="fill" className="size-6" />
                       <span className="mt-1 block text-[14px] font-extrabold leading-tight">{m.label}</span>
                       <span className={cn("block text-[11px]", on ? "text-white/85" : "text-foreground/60")}>
-                        {m.resolution} · {segSeconds}s · {Math.ceil(m.creditsPerSecond * segSeconds)} credits
+                        {m.resolution} · {segSeconds}s · {Math.ceil(perSecond(id, videoMode === "frame" && supports(id, "frame") ? "frame" : "reference") * segSeconds - 1e-9)} credits
                       </span>
                     </button>
                   );
                 })}
               </div>
               <p className="text-[11px] leading-snug text-muted-foreground">{genInfo.note}</p>
+              {canChooseMode ? (
+                <div className="space-y-1">
+                  <Segmented
+                    value={videoMode}
+                    onChange={(v) => update(project.id, (d) => void (d.render.videoMode = v))}
+                    options={[
+                      { value: "reference", label: `Block-out video · ${Math.ceil(perSecond(genModel, "reference") * segSeconds - 1e-9)}` },
+                      { value: "frame", label: `First frame · ${Math.ceil(perSecond(genModel, "frame") * segSeconds - 1e-9)}` },
+                    ]}
+                  />
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    {videoMode === "frame"
+                      ? "Half the credits: the model starts on your block-out's first frame and follows the written blocking, spacing and acting. Best for single-shot clips."
+                      : "The model follows the whole block-out video (motion, cuts and timing) plus the character and set pictures."}
+                  </p>
+                </div>
+              ) : null}
               <div className="space-y-1.5">
                 <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted-foreground">Sent with the prompt</p>
                 <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
-                  <Attachment label="Previz" url={seg.frameUrl} ok={!!seg.previzUrl} hint={seg.previzUrl ? (seg.previzUrl.startsWith("/media/") ? (genInfo.video ? "3D motion ref" : "first frame only") : "local only") : "tap Capture previz"} icon={<Record weight="fill" className="size-5" />} />
-                  {references(seg).map((r) => (
+                  <Attachment label="Previz" url={seg.frameUrl} ok={!!seg.previzUrl} hint={seg.previzUrl ? (seg.previzUrl.startsWith("/media/") ? (genInfo.video && videoMode === "reference" ? "3D motion ref" : "first frame only") : "local only") : "tap Capture previz"} icon={<Record weight="fill" className="size-5" />} />
+                  {(videoMode === "frame" ? [] : references(seg)).map((r) => (
                     <Attachment key={r.label} label={r.label} url={r.url} ok hint="reference" icon={<ImageIcon weight="fill" className="size-5" />} />
                   ))}
                 </div>

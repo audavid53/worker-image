@@ -42,15 +42,16 @@ export async function createVideo(userId: string, body: z.infer<typeof VideoRequ
 
   // Validate the request shape and every reference before charging anything.
   providerInput(body, [], []);
-  const paths = [...body.referenceImageUrls, ...(body.previzUrl ? [body.previzUrl] : [])].map((u) => ownPath(u, userId));
+  const frameMode = body.mode === "frame";
+  const paths = [...body.referenceImageUrls, ...(body.previzUrl && !frameMode ? [body.previzUrl] : [])].map((u) => ownPath(u, userId));
   for (const p of paths) if (!(await exists(p))) throw new HttpError(400, "Upload every reference before generating.");
 
-  const credits = videoCost(option, body.seconds);
+  const credits = videoCost(option, body.seconds, body.mode);
   const id = `vj_${crypto.randomUUID()}`;
   await charge(userId, credits, `video:${option}:${body.seconds}s`, id);
   let job: JobRow;
   try {
-    job = await createJob({ id, user_id: userId, project_id: body.projectId, segment_id: body.segmentId, request_key: body.requestKey, option, provider: info.provider, input: { model: info.model, resolution: info.resolution, seconds: body.seconds }, credits });
+    job = await createJob({ id, user_id: userId, project_id: body.projectId, segment_id: body.segmentId, request_key: body.requestKey, option, provider: info.provider, input: { model: info.model, resolution: info.resolution, seconds: body.seconds, mode: body.mode }, credits });
   } catch (e) {
     // Nothing was submitted: return the credits. A parallel request with the same key wins the insert.
     await refund(userId, credits, "refund: video job not created", id).catch(() => {});
@@ -62,7 +63,7 @@ export async function createVideo(userId: string, body: z.infer<typeof VideoRequ
   let submitted = false;
   try {
     const images = await Promise.all(body.referenceImageUrls.map((u) => signedUrl(ownPath(u, userId), 6 * 3600)));
-    const videos = body.previzUrl && info.video ? [await signedUrl(ownPath(body.previzUrl, userId), 6 * 3600)] : [];
+    const videos = body.previzUrl && info.video && !frameMode ? [await signedUrl(ownPath(body.previzUrl, userId), 6 * 3600)] : [];
     const request = providerInput(body, images, videos);
     const webhook = env.videoCallbacks && env.appUrl ? `${env.appUrl}/api/video/webhook/${id}?ticket=${ticket(id)}` : undefined;
     submitted = true;

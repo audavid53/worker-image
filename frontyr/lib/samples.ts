@@ -861,7 +861,7 @@ export function labShortProject(): Project {
     render: {
       chunk: 10,
       model: "minimax",
-      genModel: "h3-768",
+      genModel: "h3-lite-480",
       segments: [],
       texts: [{ id: "card", start: F(1903), end: 64, text: "PART 3\nNEXT WEEK", position: "center", style: "title", color: "#7ab82b" }],
     },

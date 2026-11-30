@@ -15,8 +15,8 @@ const ngn = (n: number) => `₦${Math.round(n).toLocaleString("en-NG")}`;
 
 /** Video options the custom amount is described in, cheapest first. */
 const VIDEO_YARDSTICKS = [
+  { id: "h3-lite-480", label: "MiniMax Lite" },
   { id: "wan3-480", label: "Wan 3.0" },
-  { id: "ws-seedance-mini-480", label: "Seedance Mini" },
   { id: "ws-seedance-480", label: "Seedance 2.0" },
 ];
 

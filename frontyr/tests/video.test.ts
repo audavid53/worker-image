@@ -103,7 +103,7 @@ describe("WaveSpeed video (Seedance 2.0, Wan 3.0)", () => {
 
 describe("more WaveSpeed models and picture prices", () => {
   it("starts Wan 3.0 Frame from the previz first frame and uses Seedance 2.0 Mini for references", () => {
-    const f = providerInput(VideoRequest.parse({ ...base, option: "wan3-i2v-480", referenceImageUrls: [img(1)] }), ["https://s/frame"], []);
+    const f = providerInput(VideoRequest.parse({ ...base, option: "wan3-480", mode: "frame", referenceImageUrls: [img(1)] }), ["https://s/frame"], []);
     expect(f).toMatchObject({ provider: "wavespeed", model: "alibaba/wan-3.0/image-to-video" });
     expect(f.input).toMatchObject({ image: "https://s/frame", resolution: "480p", duration: 10 });
     const m = providerInput(VideoRequest.parse({ ...base, option: "ws-seedance-mini-480" }), ["https://s/1"], ["https://s/v"]);
@@ -112,6 +112,40 @@ describe("more WaveSpeed models and picture prices", () => {
   });
 
   it("orders the cheapest video options below MiniMax H3", () => {
-    for (const id of ["wan3-i2v-480", "wan3-480", "ws-seedance-mini-480", "ws-seedance-fast-480"] as const) expect(videoCost(id, 10)).toBeLessThan(videoCost("h3-768", 10));
+    for (const id of ["h3-lite-480", "h3-nc-480", "wan3-480", "ws-seedance-mini-480", "ws-seedance-fast-480"] as const) expect(videoCost(id, 10)).toBeLessThan(videoCost("h3-768", 10));
+  });
+});
+
+describe("MiniMax lower tiers and first-frame mode", () => {
+  it("defaults to MiniMax H3 Lite at 480P", async () => {
+    const { DEFAULT_VIDEO_OPTION } = await import("@/lib/video-options");
+    expect(DEFAULT_VIDEO_OPTION).toBe("h3-lite-480");
+    expect(videoOption(undefined)).toBe("h3-lite-480");
+    expect(VIDEO_OPTIONS["h3-lite-480"]).toMatchObject({ provider: "minimax", model: "MiniMax-H3-Lite", resolution: "480P" });
+    expect(VIDEO_OPTIONS["h3-nc-768"]).toMatchObject({ model: "MiniMax-H3-NC", resolution: "768P" });
+  });
+
+  it("prices exactly at 25 credits per dollar, rounding up once per clip", () => {
+    // Lite 480P: $0.025/s out + $0.025/s block-out video = $0.05/s = 1.25 credits/s.
+    expect(videoCost("h3-lite-480", 10)).toBe(13);
+    expect(videoCost("h3-lite-480", 10, "frame")).toBe(7);
+    expect(videoCost("h3-768", 10)).toBe(40);
+    expect(videoCost("h3-768", 10, "frame")).toBe(20);
+  });
+
+  it("sends MiniMax only the first frame (no pictures, no video) in first-frame mode", () => {
+    const r = providerInput(VideoRequest.parse({ ...base, option: "h3-lite-480", mode: "frame", referenceImageUrls: [img(1)], prompt: "@Image1 waves. Follow @Video1." }), ["https://s/frame"], []);
+    expect(r).toMatchObject({ provider: "minimax", model: "MiniMax-H3-Lite" });
+    const content = r.input.content as { type: string; role?: string; text?: string; image_url?: { url: string } }[];
+    expect(content.filter((c) => c.type === "image_url")).toEqual([{ type: "image_url", image_url: { url: "https://s/frame" }, role: "first_frame" }]);
+    expect(content.some((c) => c.type === "video_url")).toBe(false);
+    expect(content[0].text).toBe("the first frame waves. Follow the motion described.");
+    expect(() => providerInput(VideoRequest.parse({ ...base, option: "h3-lite-480", mode: "frame" }), ["https://s/1", "https://s/2"], [])).toThrow(/only the block-out/);
+  });
+
+  it("uses image-to-video models for WaveSpeed first frames, and refuses where none exists", () => {
+    const s = providerInput(VideoRequest.parse({ ...base, option: "ws-seedance-480", mode: "frame", referenceImageUrls: [img(1)] }), ["https://s/frame"], []);
+    expect(s).toMatchObject({ model: "bytedance/seedance-2.0/image-to-video" });
+    expect(() => providerInput(VideoRequest.parse({ ...base, option: "ws-seedance-mini-480", mode: "frame", referenceImageUrls: [img(1)] }), ["https://s/frame"], [])).toThrow(/first-frame/);
   });
 });

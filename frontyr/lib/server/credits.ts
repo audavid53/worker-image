@@ -2,7 +2,7 @@ import "server-only";
 import { supa, rpc } from "./supabase";
 import { env } from "./env";
 import { HttpError } from "./errors";
-import { VIDEO_OPTIONS, type VideoOptionId } from "@/lib/video-options";
+import { perSecond, VIDEO_OPTIONS, type VideoMode, type VideoOptionId } from "@/lib/video-options";
 
 // Credits: every paid action (AI text, images, voices, video) costs credits. Balances live in Supabase
 // with an append-only ledger; the debit is one conditional UPDATE inside fy_charge, so concurrent
@@ -34,10 +34,13 @@ export const PRICES = {
   motionBlender: 4,
   /** per second of generated video, by video option */
   videoPerSecond: Object.fromEntries(Object.entries(VIDEO_OPTIONS).map(([id, o]) => [id, o.creditsPerSecond])) as Record<string, number>,
+  /** per second in first-frame mode, for the options that offer it */
+  videoFramePerSecond: Object.fromEntries(Object.keys(VIDEO_OPTIONS).map((id) => [id, perSecond(id as VideoOptionId, "frame")])) as Record<string, number>,
 } as const;
 
-export function videoCost(option: VideoOptionId, seconds: number) {
-  return Math.ceil(VIDEO_OPTIONS[option].creditsPerSecond * seconds);
+/** Credits for a clip, rounded up once (per-second rates can be fractions). */
+export function videoCost(option: VideoOptionId, seconds: number, mode: VideoMode = "reference") {
+  return Math.ceil(perSecond(option, mode) * seconds - 1e-9);
 }
 
 const mem = new Map<string, number>();

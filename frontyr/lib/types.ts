@@ -556,6 +556,8 @@ export interface RenderSettings {
   chunk: 10 | 15 | 30;
   model: VideoModel;
   genModel?: GenModel;
+  /** "reference": the block-out video guides the motion; "frame": start from its first frame (half the credits). */
+  videoMode?: "reference" | "frame";
   segments: RenderSegment[];
   texts?: TextOverlay[];
   music?: MusicClip[];

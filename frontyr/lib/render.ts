@@ -462,7 +462,13 @@ export interface CompileOptions {
   refs?: PromptRef[];
   /** Whether the previz video is sent with the prompt (default: when the segment has one). */
   video?: boolean;
+  /** First-frame mode: only the block-out's first frame is sent; the words carry the rest. */
+  frame?: boolean;
 }
+
+/** What the model is told in first-frame mode. */
+export const FRAME_LINE =
+  "The video starts exactly on the given first frame, a 3D block-out of this shot: keep its composition, camera, lens and where everyone stands, restyle the placeholder shapes into the characters and set described here, and animate everyone naturally as described.";
 
 export function compilePrompt(project: Project, segment: RenderSegment, model: VideoModel, opts: CompileOptions = {}): string {
   const d = collectSegment(project, segment);
@@ -472,7 +478,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
   const env = d.environment;
   const refs = opts.refs ?? segmentReferences(project, segment);
   const video = opts.video ?? !!segment.previzUrl;
-  const refLines = referenceLines(refs, video, d.shots.every((s) => s.detailed));
+  const refLines = opts.frame ? [FRAME_LINE] : referenceLines(refs, video, d.shots.every((s) => s.detailed));
   const baseLighting = env?.lighting ?? "";
   const lightLine = d.shots[0]?.look.lighting ? `Lighting: ${d.shots[0].look.lighting}.` : "";
 
