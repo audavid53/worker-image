@@ -67,7 +67,7 @@ export function loadConfig(env) {
       name,
       url: url.toString(),
       apps: lower(list(r.apps ?? r.app)),
-      plans: lower(list(r.plans ?? r.plan)),
+      plans: list(r.plans ?? r.plan),
       referencePrefixes: list(r.referencePrefixes ?? r.referencePrefix),
       hosts: lower(list(r.hosts ?? r.host)),
       events: list(r.events),
@@ -162,7 +162,7 @@ function eventMatches(pattern, event) {
 function claims(route, f) {
   return (
     (f.app && route.apps.includes(f.app)) ||
-    (f.plan && route.plans.includes(f.plan)) ||
+    (f.plan && route.plans.some((p) => p.toLowerCase() === f.plan)) ||
     (f.reference && route.referencePrefixes.some((p) => f.reference.startsWith(p))) ||
     (f.host && route.hosts.some((h) => f.host === h || f.host.endsWith("." + h)))
   );

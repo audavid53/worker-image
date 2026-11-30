@@ -19,6 +19,7 @@ It has no dependencies and no database.
 ## Live setup
 
 - Vercel project `paystack-router`, deployed from this folder (not Git-connected, so redeploy after changes).
+- **Status page:** `https://aesyr-paystack-router.vercel.app`: health, the webhook URL to copy, each connected project with a live reachability check and the rules that send it events. It refreshes every 30 s.
 - **Paystack webhook URL:** `https://aesyr-paystack-router.vercel.app/api/paystack`
 - Routes: `frontyr` → `https://frontyr-beta.vercel.app/api/billing/webhook`.
 - Runs with `VERIFY_AT_DESTINATION=true` (frontyr's key is a write-only Vercel secret). To verify at the router too, add `PAYSTACK_SECRET_KEY` to the project and redeploy.
@@ -64,7 +65,7 @@ Subscriptions: list each plan code under `plans`, so renewals, `invoice.*` and `
 2. **Settings → Environment Variables** (Production):
    - `PAYSTACK_SECRET_KEY`: the key your apps already use. To accept both modes, give both, comma-separated: `sk_live_…,sk_test_…`.
    - `WEBHOOK_ROUTES`: your routes as one-line JSON (copy and edit `routes.example.json`). Use each app's **production** URL and its existing webhook path.
-   - Optional: `FORWARD_TIMEOUT_MS` (default 8000) and `ENFORCE_PAYSTACK_IPS=true` (also rejects requests not from Paystack's IPs).
+   - Optional: `FORWARD_TIMEOUT_MS` (default 8000), `ENFORCE_PAYSTACK_IPS=true` (also rejects requests not from Paystack's IPs) and `DASHBOARD_LOGS_URL` (the "Vercel logs" link on the status page).
 3. Deploy, then open `https://<router>.vercel.app/api/paystack`. The GET shows the routes it loaded, or the config error.
 4. **Paystack → Settings → API Keys & Webhooks**: set the Webhook URL (test, live, or both) to `https://<router>.vercel.app/api/paystack`.
 5. Test it with your **test** key:
