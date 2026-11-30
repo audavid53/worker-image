@@ -21,6 +21,7 @@ const VIDEO_YARDSTICKS = [
 ];
 
 function duration(seconds: number) {
+  if (seconds < 10) return `${(Math.floor(seconds * 10) / 10).toFixed(1)} s`;
   if (seconds < 60) return `${Math.floor(seconds)} s`;
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);

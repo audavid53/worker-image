@@ -72,7 +72,7 @@ export function Rail({ project, expanded, onExpand, onGo }: { project: Project; 
       {/* Expanded panel */}
       {expanded ? (
         <div className="fixed inset-0 z-50 flex" role="dialog" aria-label="Stages">
-          <div className="flex w-[78%] max-w-[300px] flex-col bg-gradient-to-b from-[#86c43a] via-[#6db02a] to-[#4e9a1a] px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-[max(env(safe-area-inset-top),16px)] text-white shadow-2xl animate-in slide-in-from-left duration-300">
+          <div className="no-scrollbar flex max-h-dvh w-[78%] max-w-[300px] flex-col overflow-y-auto overscroll-contain [&>*]:shrink-0 bg-gradient-to-b from-[#86c43a] via-[#6db02a] to-[#4e9a1a] px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-[max(env(safe-area-inset-top),16px)] text-white shadow-2xl animate-in slide-in-from-left duration-300">
             <div className="flex items-center justify-between">
               <Link href="/studio" className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold">
                 <ArrowLeft weight="bold" className="size-3.5" /> Projects
