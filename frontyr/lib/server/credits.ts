@@ -9,24 +9,26 @@ import { VIDEO_OPTIONS, type VideoOptionId } from "@/lib/video-options";
 // requests cannot overspend. Without Supabase (or for guests) balances are in memory (local dev only).
 
 export const PRICES = {
-  script: 2,
-  cast: 1,
-  environment: 1,
-  timeline: 2,
-  vision: 2,
-  path: 1,
+  // The text steps (script, cast, sets, timeline, vision check, path) are free; the daily AI limit caps them.
+  script: 0,
+  cast: 0,
+  environment: 0,
+  timeline: 0,
+  vision: 0,
+  path: 0,
+  /** GPT Image straight from OpenAI (only when WaveSpeed is not configured). */
   image: 4,
-  /** Nano Banana on Replicate (billed to your Replicate account). */
-  imageNanoBanana: 3,
-  /** Pollinations: free. */
-  imageFree: 0,
+  /** Pictures on WaveSpeed, at 25 credits per US dollar (rounded up): Seedream 5.5 ~$0.02-0.03, Nano Banana 2.1 ~$0.04, GPT Image 2 medium ~$0.06-0.07. */
+  imageSeedream: 1,
+  imageNanoBanana: 1,
+  imageGpt: 2,
   tts: 1,
   /** ElevenLabs */
   audioVoice: 1,
-  audioSfx: 2,
-  /** Tripo model, and rigging it */
-  model3d: 24,
-  rig3d: 12,
+  audioSfx: 1,
+  /** Tripo model (image to 3D with texture, about $0.20–0.30), and auto-rig ($0.25) */
+  model3d: 8,
+  rig3d: 7,
   /** RunPod: UniMate text-to-motion take, Blender object recipe */
   motionUnimate: 16,
   motionBlender: 4,

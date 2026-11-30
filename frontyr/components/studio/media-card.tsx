@@ -15,22 +15,19 @@ import { cn } from "@/lib/utils";
 
 export type MediaKind = "character" | "environment" | "style";
 
-/** Which image model to use: free (Pollinations), Nano Banana (Replicate) or GPT Image (OpenAI). */
-export type ImageProvider = "auto" | "free" | "nano-banana" | "openai";
+/** Which image model to use (WaveSpeed): Seedream, Nano Banana or GPT Image. All can redraw from a picture. */
+export type ImageProvider = "auto" | "seedream" | "nano-banana" | "gpt-image";
+type ImageModel = Exclude<ImageProvider, "auto">;
 const useImageProvider = create<{ provider: ImageProvider; set: (p: ImageProvider) => void }>()(
   persist((set) => ({ provider: "auto", set: (provider) => set({ provider }) }), { name: "frontyr.imageProvider" }),
 );
 
 /** Every image model, always listed; the ones this server can't run are shown greyed with the reason. */
-export function ImageProviderPicker({ fromImage = false }: { fromImage?: boolean }) {
-  const { images, prices } = useCredits();
+export function ImageProviderPicker() {
+  const { images } = useCredits();
   const { provider, set } = useImageProvider();
-  const options = [
-    { id: "free" as const, label: "Free", note: fromImage ? "can't use a picture" : "Pollinations · flux", cost: 0, on: images.free && !fromImage },
-    { id: "nano-banana" as const, label: "Nano Banana", note: images.nanoBanana ? "Google, via Replicate" : "needs REPLICATE_API_TOKEN", cost: prices?.imageNanoBanana ?? 3, on: images.nanoBanana },
-    { id: "openai" as const, label: "GPT Image", note: images.openai ? "OpenAI" : "needs OPENAI_API_KEY", cost: prices?.image ?? 4, on: images.openai },
-  ];
-  const current = resolveProvider(provider, fromImage);
+  const options = (["seedream", "nano-banana", "gpt-image"] as const).map((id) => ({ id, ...MODEL_INFO[id], cost: imageCost(id), on: images[id] }));
+  const current = resolveProvider(provider);
   return (
     <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Image model">
       {options.map((o) => (
@@ -51,12 +48,22 @@ export function ImageProviderPicker({ fromImage = false }: { fromImage?: boolean
   );
 }
 
-/** The model a choice resolves to here: a picture needs a model that can see it. */
-function resolveProvider(p: ImageProvider, fromImage: boolean): Exclude<ImageProvider, "auto"> {
+const MODEL_INFO: Record<ImageModel, { label: string; note: string }> = {
+  seedream: { label: "Seedream", note: "ByteDance 5.5 · cheapest" },
+  "nano-banana": { label: "Nano Banana", note: "Google 2.1 · keeps likeness" },
+  "gpt-image": { label: "GPT Image", note: "OpenAI 2 · best text" },
+};
+
+function imageCost(m: ImageModel): number {
+  const { prices } = useCreditsStore.getState();
+  return m === "seedream" ? (prices?.imageSeedream ?? 1) : m === "nano-banana" ? (prices?.imageNanoBanana ?? 1) : (prices?.imageGpt ?? 2);
+}
+
+/** The model a choice resolves to here: the chosen one if this server runs it, else the cheapest that it does. */
+function resolveProvider(p: ImageProvider): ImageModel {
   const { images } = useCreditsStore.getState();
-  if (p === "auto") return images.openai ? "openai" : fromImage ? "nano-banana" : "free";
-  if (fromImage && p === "free") return images.openai ? "openai" : "nano-banana";
-  return p;
+  if (p !== "auto" && images[p]) return p;
+  return images.seedream ? "seedream" : images["gpt-image"] ? "gpt-image" : images["nano-banana"] ? "nano-banana" : "seedream";
 }
 
 export function PillTabs<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon: typeof Cube }[]; className?: string }) {
@@ -80,11 +87,11 @@ export function useImageActions({ kind, title, prompt, style, aspect, imageUrl, 
     if (mode === "regen" && !source) return toast("Attach a reference or generate an image first.");
     setBusy(mode);
     try {
-      const provider = resolveProvider(useImageProvider.getState().provider, mode === "regen");
+      const provider = resolveProvider(useImageProvider.getState().provider);
       const r = await api<{ url: string; offline: boolean }>("/api/ai/image", { kind, title, prompt: text || title, style, aspect, sourceUrl: source, provider });
       onChange({ imageUrl: r.url });
       setOpen(null);
-      if (r.offline) toast("Placeholder image (offline). Add an OpenAI key for real images.");
+      if (r.offline) toast("Placeholder image: no image model is configured on this server yet.");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Image failed", "error");
     } finally {
@@ -121,11 +128,10 @@ export function useImageActions({ kind, title, prompt, style, aspect, imageUrl, 
 export function GeneratePanel({ actions, onPromptChange }: { actions: ReturnType<typeof useImageActions>; onPromptChange?: (p: string) => void }) {
   const [text, setText] = useState(actions.prompt);
   const provider = useImageProvider((s) => s.provider);
-  const { prices } = useCredits();
+  useCredits();
   const mode = actions.open;
   if (!mode) return null;
-  const resolved = resolveProvider(provider, mode === "regen");
-  const cost = resolved === "openai" ? (prices?.image ?? 4) : resolved === "nano-banana" ? (prices?.imageNanoBanana ?? 3) : 0;
+  const cost = imageCost(resolveProvider(provider));
   return (
     <div className="space-y-2.5 rounded-[22px] border border-black/5 bg-white p-3 shadow-card">
       <div className="flex items-center justify-between">
@@ -135,7 +141,7 @@ export function GeneratePanel({ actions, onPromptChange }: { actions: ReturnType
         </button>
       </div>
       <Textarea rows={4} value={text} onChange={(e) => (setText(e.target.value), onPromptChange?.(e.target.value))} placeholder="Describe the picture" />
-      <ImageProviderPicker fromImage={mode === "regen"} />
+      <ImageProviderPicker />
       <Button variant="primary" className="w-full" disabled={!!actions.busy || text.trim().length < 4} onClick={() => actions.run(mode, text.trim())}>
         <MagicWand weight="fill" className={cn(actions.busy && "animate-spin")} /> {actions.busy ? "Generating…" : `${mode === "regen" ? "Redraw" : "Generate"} · ${cost ? `${cost} credits` : "free"}`}
       </Button>

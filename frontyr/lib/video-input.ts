@@ -27,6 +27,13 @@ function refWords(prompt: string, family: string) {
       return sub("[Image$1]", "[Video$1]");
     case "kling":
       return sub("@image_$1", "@video_$1");
+    case "ws-seedance":
+    case "ws-wan":
+      // WaveSpeed reference-to-video names inputs "@Image 1", "@Video 1".
+      return sub("@Image $1", "@Video $1");
+    case "ws-seedance-i2v":
+    case "ws-wan-i2v":
+      return sub("the start frame", "the motion described");
     case "omni":
       return sub("reference image $1", "the input video");
     default:
@@ -69,6 +76,20 @@ export function providerInput(input: VideoRequestT, images: string[], videos: st
         return { prompt, image: im, video: v, duration: Math.max(5, seconds), resolution: option.resolution, aspect_ratio: input.aspect, mode: "cost", prompt_upsampler: "turbo", seed };
       case "kling":
         return { prompt, duration: Math.max(3, seconds), reference_images: images, reference_videos: v, aspect_ratio: input.aspect };
+      case "ws-wan":
+        // Wan 3.0 reference-to-video: at least one reference; previz + output must stay within 30 s.
+        if (!images.length && !videos.length) throw new HttpError(400, "Wan needs the previz or at least one picture as a reference.");
+        return { prompt, reference_images: im, reference_videos: v, resolution: option.resolution, aspect_ratio: input.aspect, duration: seconds, generate_audio: true, seed };
+      case "ws-seedance":
+        if (!images.length && !videos.length) throw new HttpError(400, "Seedance needs the previz or at least one picture as a reference.");
+        return { prompt, reference_images: im, reference_videos: v, resolution: option.resolution, aspect_ratio: input.aspect, duration: seconds, generate_audio: true };
+      case "ws-wan-i2v":
+        if (!images.length) throw new HttpError(400, "Wan 3.0 Frame starts from a picture. Capture the previz first.");
+        return { prompt, image: images[0], resolution: option.resolution, aspect_ratio: input.aspect, duration: seconds, generate_audio: true, seed };
+      case "ws-seedance-i2v":
+        // Image-to-video: the first picture (the previz first frame when captured) is the start frame.
+        if (!images.length) throw new HttpError(400, "Seedance Fast starts from a picture. Capture the previz first.");
+        return { prompt, image: images[0], resolution: option.resolution, aspect_ratio: input.aspect, duration: seconds, generate_audio: true };
       default:
         return { prompt, reference_images: images, reference_videos: v, duration: seconds, resolution: option.resolution, aspect_ratio: input.aspect, generate_audio: true, seed };
     }

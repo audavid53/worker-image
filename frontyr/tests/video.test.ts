@@ -69,3 +69,49 @@ describe("video providers (MiniMax direct, Replicate)", () => {
     expect(compilePrompt(p, first, "minimax")).toMatch(/\[Static shot\]/);
   });
 });
+
+describe("WaveSpeed video (Seedance 2.0, Wan 3.0)", () => {
+  it("sends Wan 3.0 the previz and pictures as references, naming them the WaveSpeed way", () => {
+    const r = providerInput(VideoRequest.parse({ ...base, option: "wan3-480", prompt: "@Image1 waves at @Image2. Follow @Video1." }), ["https://s/1", "https://s/2"], ["https://s/v"]);
+    expect(r).toMatchObject({ provider: "wavespeed", model: "alibaba/wan-3.0/reference-to-video" });
+    expect(r.input).toMatchObject({ reference_images: ["https://s/1", "https://s/2"], reference_videos: ["https://s/v"], resolution: "480p", aspect_ratio: "9:16", duration: 10 });
+    expect(String(r.input.prompt)).toBe("@Image 1 waves at @Image 2. Follow @Video 1.");
+  });
+
+  it("uses Seedance reference-to-video, and the start frame for Seedance Fast", () => {
+    const r = providerInput(VideoRequest.parse({ ...base, option: "ws-seedance-720" }), ["https://s/1"], ["https://s/v"]);
+    expect(r).toMatchObject({ provider: "wavespeed", model: "bytedance/seedance-2.0/reference-to-video" });
+    expect(r.input).toMatchObject({ resolution: "720p", reference_videos: ["https://s/v"] });
+    const f = providerInput(VideoRequest.parse({ ...base, option: "ws-seedance-fast-480", referenceImageUrls: [img(1)] }), ["https://s/frame"], []);
+    expect(f.input).toMatchObject({ image: "https://s/frame", resolution: "480p" });
+    expect(VIDEO_OPTIONS["ws-seedance-fast-480"].video).toBeUndefined();
+  });
+
+  it("prices Wan below MiniMax H3 per second", () => {
+    expect(videoCost("wan3-480", 10)).toBeLessThan(videoCost("h3-768", 10));
+  });
+
+  it("maps WaveSpeed task states and hides raw provider errors", async () => {
+    const { wavespeedState } = await import("@/lib/server/providers");
+    expect(wavespeedState({ status: "created" }).status).toBe("queued");
+    expect(wavespeedState({ status: "processing" }).status).toBe("running");
+    expect(wavespeedState({ status: "completed", outputs: ["https://o/v.mp4"] })).toEqual({ status: "succeeded", url: "https://o/v.mp4" });
+    expect(wavespeedState({ status: "failed", error: "secret https://x?sig=1" }).error).toBe("WaveSpeed generation failed. Review the task in the WaveSpeed dashboard.");
+    expect(() => wavespeedState({ status: "weird" })).toThrow();
+  });
+});
+
+describe("more WaveSpeed models and picture prices", () => {
+  it("starts Wan 3.0 Frame from the previz first frame and uses Seedance 2.0 Mini for references", () => {
+    const f = providerInput(VideoRequest.parse({ ...base, option: "wan3-i2v-480", referenceImageUrls: [img(1)] }), ["https://s/frame"], []);
+    expect(f).toMatchObject({ provider: "wavespeed", model: "alibaba/wan-3.0/image-to-video" });
+    expect(f.input).toMatchObject({ image: "https://s/frame", resolution: "480p", duration: 10 });
+    const m = providerInput(VideoRequest.parse({ ...base, option: "ws-seedance-mini-480" }), ["https://s/1"], ["https://s/v"]);
+    expect(m).toMatchObject({ model: "bytedance/seedance-2.0-mini/reference-to-video" });
+    expect(m.input).toMatchObject({ reference_videos: ["https://s/v"], resolution: "480p" });
+  });
+
+  it("orders the cheapest video options below MiniMax H3", () => {
+    for (const id of ["wan3-i2v-480", "wan3-480", "ws-seedance-mini-480", "ws-seedance-fast-480"] as const) expect(videoCost(id, 10)).toBeLessThan(videoCost("h3-768", 10));
+  });
+});

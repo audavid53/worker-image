@@ -1,43 +1,66 @@
 import "server-only";
-import { env } from "./env";
+import { env, features } from "./env";
 import { HttpError } from "./errors";
-import { generationDownload, ReplicateClient } from "./providers";
+import { generationDownload, ReplicateClient, WavespeedClient } from "./providers";
 import { ownPath, signedUrl } from "./storage";
+import { storeMedia } from "./media";
 
-// Image providers ported from Aesyr Studio (server/mobile.ts castImage):
-//  - "free": Pollinations (flux), no key and no credits; keeps the free path working.
-//  - "nano-banana": Google Nano Banana on Replicate; takes reference pictures (image-to-image).
-// OpenAI gpt-image stays in lib/ai/openai.ts.
+// Image models, all billed per picture:
+//  - WaveSpeed (preferred): Seedream 5.5, Nano Banana 2.1 and GPT Image 2, each with an edit model
+//    that redraws from reference pictures.
+//  - Replicate: Nano Banana, only when WaveSpeed is not configured.
+// OpenAI's own gpt-image stays in lib/ai/openai.ts as the fallback for GPT Image.
 
 export const NANO_BANANA = "google/nano-banana";
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export type Aspect3 = "square" | "portrait" | "landscape";
-const SIZE: Record<Aspect3, [number, number]> = { square: [1024, 1024], portrait: [832, 1248], landscape: [1248, 832] };
 const RATIO: Record<Aspect3, string> = { square: "1:1", portrait: "2:3", landscape: "3:2" };
 
-export async function pollinations(prompt: string, aspect: Aspect3, seed: number): Promise<Uint8Array> {
-  const [w, h] = SIZE[aspect];
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 1500))}?width=${w}&height=${h}&seed=${seed}&nologo=true&model=flux`;
-  const headers: Record<string, string> = env.pollinationsToken ? { authorization: `Bearer ${env.pollinationsToken}` } : {};
-  // Anonymous Pollinations serves one request at a time (402/429 otherwise): back off and retry.
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(150_000) }).catch(() => null);
-    if (res?.ok) {
-      const type = res.headers.get("content-type") ?? "";
-      if (!type.startsWith("image/")) throw new HttpError(502, "The free image service returned something that is not a picture.");
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.byteLength > MAX_IMAGE_BYTES) throw new HttpError(502, "The free image service returned a picture that is too large.");
-      return bytes;
-    }
-    if (attempt < 3 && (!res || res.status === 402 || res.status === 429 || res.status >= 500)) {
-      await new Promise((r) => setTimeout(r, 4000 * 2 ** attempt));
-      continue;
-    }
-    throw new HttpError(503, "The free image service is busy. Try again in a minute.");
+export type WavespeedImageModel = "seedream" | "nano-banana" | "gpt-image";
+export const WAVESPEED_IMAGE: Record<WavespeedImageModel, { text: string; edit: string; label: string }> = {
+  seedream: { text: "bytedance/seedream-v5.5", edit: "bytedance/seedream-v5.5/edit", label: "Seedream 5.5" },
+  "nano-banana": { text: "google/nano-banana-2.1/text-to-image", edit: "google/nano-banana-2.1/edit", label: "Nano Banana 2.1" },
+  "gpt-image": { text: "openai/gpt-image-2/text-to-image", edit: "openai/gpt-image-2/edit", label: "GPT Image 2" },
+};
+
+/** Which image models this server can run. */
+export const imageModels = () => ({
+  seedream: features.wavespeed,
+  "nano-banana": features.wavespeed || features.replicate,
+  "gpt-image": features.wavespeed || features.ai,
+});
+
+/** A reference the provider can fetch: the user's own stored picture as a signed link (data URLs are stored first). */
+async function fetchableRef(url: string, userId: string): Promise<string> {
+  if (url.startsWith("data:image/")) {
+    const m = url.match(/^data:(image\/(png|jpeg|webp));base64,(.+)$/);
+    if (!m) throw new HttpError(400, "That picture format is not supported.");
+    const stored = await storeMedia(userId, "img-ref", Buffer.from(m[3], "base64"), m[1], m[2] === "jpeg" ? "jpg" : m[2]);
+    if (stored.startsWith("data:")) throw new HttpError(501, "Reference pictures need storage (Supabase) to be configured.");
+    url = stored;
   }
+  return signedUrl(ownPath(url, userId), 3600);
 }
 
-/** Nano Banana with optional reference pictures (the user's own uploads, or a data URL). */
+/** Seedream, Nano Banana or GPT Image on WaveSpeed; with references it uses the model's edit endpoint. */
+export async function wavespeedImage(model: WavespeedImageModel, prompt: string, aspect: Aspect3, refs: string[], userId: string): Promise<{ bytes: Uint8Array; mime: string; ext: string }> {
+  const images = await Promise.all(refs.map((u) => fetchableRef(u, userId)));
+  const m = WAVESPEED_IMAGE[model];
+  const input: Record<string, unknown> = {
+    prompt: prompt.slice(0, 4000),
+    aspect_ratio: RATIO[aspect],
+    resolution: "1k",
+    output_format: "png",
+    ...(model === "gpt-image" ? { quality: "medium" } : {}),
+    ...(images.length ? { images } : {}),
+  };
+  const out = await new WavespeedClient(env.wavespeedKey).image(images.length ? m.edit : m.text, input);
+  const bytes = await generationDownload(out, MAX_IMAGE_BYTES);
+  const png = bytes[0] === 0x89 && bytes[1] === 0x50;
+  return { bytes, mime: png ? "image/png" : "image/jpeg", ext: png ? "png" : "jpg" };
+}
+
+/** Nano Banana on Replicate with optional reference pictures (fallback when WaveSpeed is not set). */
 export async function nanoBanana(prompt: string, aspect: Aspect3, refs: string[], userId: string): Promise<Uint8Array> {
   const image_input = await Promise.all(refs.map((u) => (u.startsWith("data:image/") ? u : signedUrl(ownPath(u, userId), 3600))));
   const out = await new ReplicateClient(env.replicateKey).image(NANO_BANANA, {

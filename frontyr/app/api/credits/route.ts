@@ -2,6 +2,7 @@ import { errorResponse, json, requireUser } from "@/lib/server/http";
 import { getBalance, PRICES } from "@/lib/server/credits";
 import { features } from "@/lib/server/env";
 import { availableOptions } from "@/lib/server/video";
+import { imageModels } from "@/lib/server/images";
 
 export async function GET() {
   try {
@@ -12,7 +13,7 @@ export async function GET() {
         prices: PRICES,
         video: features.video && !user.guest,
         videoOptions: features.video ? availableOptions() : [],
-        images: { openai: features.ai, nanoBanana: features.replicate, free: true },
+        images: imageModels(),
         audio: features.audio,
         tripo: features.tripo && !user.guest,
         motion: { unimate: features.unimate && !user.guest, blender: features.blender && !user.guest },

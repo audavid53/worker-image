@@ -15,7 +15,7 @@ export const env = {
   modelImage: e.OPENAI_IMAGE_MODEL || "gpt-image-2",
   modelTts: e.OPENAI_TTS_MODEL || "gpt-4o-mini-tts",
   dailyAiLimit: Number(e.AI_DAILY_LIMIT ?? 150),
-  signupCredits: Number(e.SIGNUP_CREDITS ?? 200),
+  signupCredits: Number(e.SIGNUP_CREDITS ?? 40),
   devCredits: Number(e.DEV_CREDITS ?? 1000),
   // Supabase: Postgres (projects, credits, jobs, payments, rate limits) and Storage (media).
   // The Vercel ↔ Supabase integration names the secret SUPABASE_SERVICE_ROLE_KEY; both names work.
@@ -25,7 +25,8 @@ export const env = {
   // Video and image providers, billed to your own accounts (the same keys as Aesyr Studio).
   minimaxKey: e.MINIMAX_API_KEY || e.minimax_api_key || "",
   replicateKey: e.REPLICATE_API_TOKEN || e.REPLICATE_API_KEY || e.replicate_api_key || "",
-  pollinationsToken: e.POLLINATIONS_TOKEN || e.POLLINATION_API_KEY || "",
+  // WaveSpeed: Seedance 2.0 and Wan 3.0 video.
+  wavespeedKey: (e.WAVESPEED_API_TOKEN || e.WAVESPEED_API_KEY || "").trim(),
   videoEnabled: e.VIDEO_GENERATION_ENABLED !== "false",
   videoCallbacks: e.VIDEO_CALLBACKS_DISABLED !== "true",
   // Paystack (NGN) credit top-ups.
@@ -48,8 +49,9 @@ export const features = {
   db: !!(env.supabaseUrl && env.supabaseSecret),
   storage: !!(env.supabaseUrl && env.supabaseSecret),
   /** Video needs stored references (Supabase) and at least one provider key. */
-  video: !!(env.supabaseUrl && env.supabaseSecret && (env.minimaxKey || env.replicateKey) && env.videoEnabled),
+  video: !!(env.supabaseUrl && env.supabaseSecret && (env.minimaxKey || env.replicateKey || env.wavespeedKey) && env.videoEnabled),
   replicate: !!env.replicateKey,
+  wavespeed: !!env.wavespeedKey,
   billing: !!(env.paystackSecret && env.appUrl && env.supabaseUrl && env.supabaseSecret),
   audio: !!env.elevenlabsKey,
   /** Async jobs hand the provider a signed link to the stored model, so they need storage too. */

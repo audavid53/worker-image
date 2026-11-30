@@ -81,6 +81,66 @@ export class MiniMaxClient {
   }
 }
 
+/* ───────── WaveSpeed (Seedance 2.0, Wan 3.0) ───────── */
+// POST https://api.wavespeed.ai/api/v3/{model} → { data: { id } }; GET /api/v3/predictions/{id}/result.
+// Inputs are URLs (our signed Storage links). Webhook bodies are ignored: status is re-read here.
+
+interface WavespeedTask { id?: string; status?: string; outputs?: string[]; error?: string | null }
+
+export function wavespeedError(error: string) {
+  if (/sensitive|safety|policy|nsfw|flagged/i.test(error)) return "The model flagged an input or output as sensitive. Change the pictures or the prompt and try again.";
+  if (/real person|celebrity|face/i.test(error)) return "The model refused a reference picture that looks like a real person. Use the character sheets and the set picture only.";
+  if (/duration|too short|too long/i.test(error)) return "The previz video length was not accepted. Capture it again (2–15 s).";
+  return "WaveSpeed generation failed. Review the task in the WaveSpeed dashboard.";
+}
+
+export function wavespeedState(t: WavespeedTask): GenerationState {
+  const s = t.status ?? "";
+  if (s === "completed") return { status: "succeeded", url: t.outputs?.[0] };
+  if (s === "failed" || s === "timeout" || s === "deleted") return { status: "failed", error: wavespeedError(String(t.error ?? s)) };
+  if (s === "cancelled" || s === "canceled") return { status: "cancelled" };
+  if (s === "created" || s === "queued" || s === "pending") return { status: "queued" };
+  if (s === "processing" || s === "running" || s === "starting") return { status: "running" };
+  throw new HttpError(502, "WaveSpeed returned an unknown task status.");
+}
+
+export class WavespeedClient {
+  constructor(private key: string) {
+    if (!key) throw new HttpError(503, "Set WAVESPEED_API_TOKEN on the server.");
+  }
+  private call<T>(path: string, init: RequestInit = {}) {
+    return providerCall<{ code?: number; data?: T }>("WaveSpeed", this.key, `https://api.wavespeed.ai/api/v3/${path}`, init);
+  }
+  async submit(model: string, input: Record<string, unknown>, webhook?: string): Promise<string> {
+    if (!/^[\w-]+\/[\w.-]+(\/[\w.-]+)*$/.test(model)) throw new HttpError(500, "Invalid WaveSpeed model configuration.");
+    const q = webhook ? `?webhook=${encodeURIComponent(webhook)}` : "";
+    const r = await this.call<WavespeedTask>(`${model}${q}`, { method: "POST", body: JSON.stringify(input) });
+    if (!r.data?.id) throw new HttpError(502, "WaveSpeed did not return a task ID.");
+    return r.data.id;
+  }
+  async status(id: string): Promise<GenerationState> {
+    const r = await this.call<WavespeedTask>(`predictions/${encodeURIComponent(id)}/result`);
+    if (!r.data) throw new HttpError(502, "WaveSpeed returned no task.");
+    return wavespeedState(r.data);
+  }
+  /** One picture: sync mode first (up to ~105 s), then polls the same task. Never resubmits. */
+  async image(model: string, input: Record<string, unknown>): Promise<string> {
+    if (!/^[\w-]+\/[\w.-]+(\/[\w.-]+)*$/.test(model)) throw new HttpError(500, "Invalid WaveSpeed model configuration.");
+    const r = await this.call<WavespeedTask>(model, { method: "POST", body: JSON.stringify({ ...input, enable_sync_mode: true }), signal: AbortSignal.timeout(120_000) });
+    const id = r.data?.id;
+    if (!r.data || !id) throw new HttpError(502, "WaveSpeed did not return a task ID.");
+    let state = wavespeedState(r.data);
+    const deadline = Date.now() + 150_000;
+    while ((state.status === "queued" || state.status === "running") && Date.now() < deadline) {
+      await new Promise((res) => setTimeout(res, 2500));
+      state = await this.status(id).catch(() => state);
+    }
+    if (state.status === "succeeded" && state.url) return state.url;
+    if (state.status === "failed" || state.status === "cancelled") throw new GenerationRejected(422, state.error ?? "WaveSpeed image generation failed.");
+    throw new GenerationUnconfirmed(504, `The picture is still rendering (WaveSpeed task ${id}). Check the WaveSpeed dashboard before trying again.`);
+  }
+}
+
 /* ───────── Replicate ───────── */
 
 export interface Prediction { id: string; status: "starting" | "processing" | "succeeded" | "failed" | "canceled"; output?: string | string[] | null; error?: string | null }

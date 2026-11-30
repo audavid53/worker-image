@@ -6,11 +6,11 @@ import { HttpError } from "./errors";
 import { charge, refund, videoCost } from "./credits";
 import { exists, ownPath, putObject, signedUrl } from "./storage";
 import { createJob, getJobAny, getJobByKey, refundJob, updateJob, type JobRow } from "./jobs";
-import { generationDownload, GenerationRejected, MiniMaxClient, predictionState, ReplicateClient, type GenerationState } from "./providers";
+import { generationDownload, GenerationRejected, MiniMaxClient, predictionState, ReplicateClient, WavespeedClient, type GenerationState } from "./providers";
 import { providerInput, VideoRequest } from "../video-input";
 import { VIDEO_OPTIONS, videoOption } from "../video-options";
 
-// Durable video jobs on MiniMax (direct) and Replicate, ported from Aesyr Studio (server/video.ts).
+// Durable video jobs on MiniMax (direct), WaveSpeed and Replicate, ported from Aesyr Studio (server/video.ts).
 //  - The provider and model are snapshotted on the job, so a deploy never re-routes an old job.
 //  - A paid submission is never retried: if it can't be confirmed the job goes to needs_review and
 //    keeps its credits until someone checks the provider dashboard.
@@ -23,13 +23,15 @@ const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 export const availableOptions = () =>
   Object.entries(VIDEO_OPTIONS)
-    .filter(([, o]) => (o.provider === "minimax" ? !!env.minimaxKey : !!env.replicateKey))
+    .filter(([, o]) => (o.provider === "minimax" ? !!env.minimaxKey : o.provider === "wavespeed" ? !!env.wavespeedKey : !!env.replicateKey))
     .map(([id]) => id);
+
+const PROVIDER_NAME = { minimax: "MiniMax", wavespeed: "WaveSpeed", replicate: "Replicate" } as const;
 
 const ticket = (id: string) => createHmac("sha256", createHmac("sha256", secretKey()).update("frontyr-video-webhook-v1").digest()).update(`video:${id}`).digest("hex");
 
 export async function createVideo(userId: string, body: z.infer<typeof VideoRequest>) {
-  if (!features.video) throw new HttpError(501, "Video generation isn't connected yet. Set the Supabase keys and MINIMAX_API_KEY or REPLICATE_API_TOKEN.");
+  if (!features.video) throw new HttpError(501, "Video generation isn't connected yet. Set the Supabase keys and MINIMAX_API_KEY, WAVESPEED_API_TOKEN or REPLICATE_API_TOKEN.");
   const option = videoOption(body.option);
   const info = VIDEO_OPTIONS[option];
   if (!availableOptions().includes(option)) throw new HttpError(503, `${info.label} is not configured on this server.`);
@@ -67,7 +69,9 @@ export async function createVideo(userId: string, body: z.infer<typeof VideoRequ
     const providerId =
       request.provider === "minimax"
         ? await new MiniMaxClient(env.minimaxKey).submit(request.model, request.input, webhook)
-        : (await new ReplicateClient(env.replicateKey).submit(request.model, request.input, webhook)).id;
+        : request.provider === "wavespeed"
+          ? await new WavespeedClient(env.wavespeedKey).submit(request.model, request.input, webhook)
+          : (await new ReplicateClient(env.replicateKey).submit(request.model, request.input, webhook)).id;
     job = await updateJob(job, { provider_id: providerId, status: "queued" }, ["dispatching"]);
     return job;
   } catch (e) {
@@ -78,7 +82,7 @@ export async function createVideo(userId: string, body: z.infer<typeof VideoRequ
       return { ...job, refunded: true };
     }
     // Ambiguous: the provider may be rendering (and billing). Do not refund or resubmit.
-    return updateJob(job, { status: "needs_review", error: `Submission could not be confirmed. Check the ${info.provider === "minimax" ? "MiniMax" : "Replicate"} dashboard before retrying.` }, ["dispatching"]);
+    return updateJob(job, { status: "needs_review", error: `Submission could not be confirmed. Check the ${PROVIDER_NAME[info.provider]} dashboard before retrying.` }, ["dispatching"]);
   }
 }
 
@@ -87,7 +91,12 @@ export async function settle(job: JobRow): Promise<JobRow> {
   if (!["queued", "running"].includes(job.status) || !job.provider_id) return job;
   let state: GenerationState;
   try {
-    state = job.provider === "minimax" ? await new MiniMaxClient(env.minimaxKey).status(job.provider_id) : predictionState(await new ReplicateClient(env.replicateKey).status(job.provider_id));
+    state =
+      job.provider === "minimax"
+        ? await new MiniMaxClient(env.minimaxKey).status(job.provider_id)
+        : job.provider === "wavespeed"
+          ? await new WavespeedClient(env.wavespeedKey).status(job.provider_id)
+          : predictionState(await new ReplicateClient(env.replicateKey).status(job.provider_id));
   } catch {
     return job; // transient: the next poll tries again
   }
@@ -110,6 +119,7 @@ export async function cancelVideo(job: JobRow): Promise<JobRow> {
   if (!job.provider_id) throw new HttpError(409, "Submission is unconfirmed. Review the provider dashboard before cancelling.");
   // MiniMax DELETE can delete a just-finished task during a race, losing paid output.
   if (job.provider === "minimax") throw new HttpError(409, "MiniMax clips continue once submitted.");
+  if (job.provider === "wavespeed") throw new HttpError(409, "WaveSpeed clips continue once submitted.");
   const client = new ReplicateClient(env.replicateKey);
   const before = predictionState(await client.status(job.provider_id));
   if (!["succeeded", "failed", "cancelled"].includes(before.status)) {

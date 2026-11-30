@@ -18,6 +18,22 @@ export async function upsertUser(u: { id: string; name: string; email?: string; 
   dbError(error);
 }
 
+/** An email account (password sign-in), matched case-insensitively. */
+export async function findEmailUser(email: string): Promise<{ id: string; name: string; email: string; password_hash: string } | null> {
+  const s = supa();
+  if (!s) return null;
+  const { data, error } = await s.from("users").select("id,name,email,password_hash").ilike("email", email.replace(/[%_\\]/g, "\\$&")).not("password_hash", "is", null).limit(1).maybeSingle();
+  dbError(error);
+  return (data as { id: string; name: string; email: string; password_hash: string } | null) ?? null;
+}
+
+export async function createEmailUser(u: { id: string; name: string; email: string; passwordHash: string }) {
+  const s = supa();
+  if (!s) return;
+  const { error } = await s.from("users").insert({ id: u.id, name: u.name, email: u.email, password_hash: u.passwordHash });
+  dbError(error);
+}
+
 export async function listProjects(userId: string): Promise<ProjectRow[]> {
   const s = supa();
   if (!s) return [];

@@ -398,6 +398,37 @@
   animation: floo-blink 1.1s steps(1) infinite;
   margin-right: -6px;
 }
+.floo-signin .field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--floo-ink);
+  font-size: 15px;
+}
+.floo-signin .field input::placeholder {
+  color: var(--floo-dim);
+}
+.floo-signin .field:focus-within {
+  border-color: var(--brand-400);
+  box-shadow: 0 0 0 4px rgba(147, 203, 69, 0.18);
+}
+.floo-signin .email-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.floo-signin .switch {
+  align-self: center;
+  border: 0;
+  background: none;
+  color: var(--brand-700);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
 .floo-signin .forgot {
   align-self: flex-end;
   color: var(--brand-700);

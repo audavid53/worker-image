@@ -10,11 +10,21 @@ import { dbError, must, rpc } from "./supabase";
 // granted once per reference by fy_fulfil_payment, from whichever arrives first: the signed webhook
 // (charge.success) or the return page's verify call. Amounts are in kobo.
 
+// Pricing: one credit is worth US$0.04 of provider cost (lib/video-options.ts, PRICES). At about
+// ₦1,450 to the dollar that is ~₦58 of cost, so a credit sells for NAIRA_PER_CREDIT (default ₦90):
+// it covers Paystack's fee, exchange-rate swings, failed-job refunds and the free sign-up credits.
+export const NAIRA_PER_CREDIT = Math.max(1, Number(process.env.NAIRA_PER_CREDIT ?? 90));
+export const MIN_TOPUP_NAIRA = 500;
+export const MAX_TOPUP_NAIRA = 1_000_000;
+
 export interface TopUp { id: string; credits: number; amount: number; label: string; badge?: string }
+/** Credits for a naira amount (custom top-ups round down to whole credits). */
+export const creditsFor = (naira: number) => Math.floor(naira / NAIRA_PER_CREDIT);
+const pack = (id: string, credits: number, discount: number, label: string, badge?: string): TopUp => ({ id, credits, amount: Math.round(credits * NAIRA_PER_CREDIT * (1 - discount)) * 100, label, ...(badge ? { badge } : {}) });
 export const TOPUPS: TopUp[] = [
-  { id: "c100", credits: 100, amount: 550_000, label: "Starter" },
-  { id: "c250", credits: 250, amount: 1_250_000, label: "Director", badge: "Popular" },
-  { id: "c600", credits: 600, amount: 2_990_000, label: "Studio", badge: "Best value" },
+  pack("c60", 60, 0, "Starter"),
+  pack("c200", 200, 0.05, "Director", "Popular"),
+  pack("c600", 600, 0.1, "Studio", "Best value"),
 ];
 
 interface PaystackTx { status: string; reference: string; amount: number; currency: string }
@@ -33,17 +43,26 @@ async function paystack<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function billingState(userId: string) {
-  if (!features.billing) return { configured: false, currency: "NGN", topups: TOPUPS, payments: [] };
+  const custom = { nairaPerCredit: NAIRA_PER_CREDIT, min: MIN_TOPUP_NAIRA, max: MAX_TOPUP_NAIRA };
+  if (!features.billing) return { configured: false, currency: "NGN", topups: TOPUPS, custom, payments: [] };
   const { data, error } = await must().from("payments").select("reference,item,amount,credits,status,created_at,paid_at").eq("user_id", userId).eq("status", "paid").order("created_at", { ascending: false }).limit(20);
   dbError(error);
-  return { configured: true, currency: "NGN", topups: TOPUPS, payments: data ?? [] };
+  return { configured: true, currency: "NGN", topups: TOPUPS, custom, payments: data ?? [] };
 }
 
-export async function checkout(userId: string, email: string | undefined, packId: string) {
+/** A pack by id, or a custom amount in naira (₦500 and up). The server always sets the price. */
+export async function checkout(userId: string, email: string | undefined, choice: { pack: string } | { naira: number }) {
   if (!features.billing) throw new HttpError(503, "Payments are not configured yet.");
-  if (!email) throw new HttpError(400, "Your Google account has no verified email for the receipt.");
-  const pack = TOPUPS.find((t) => t.id === packId);
+  if (!email) throw new HttpError(400, "Your account has no email for the receipt.");
+  let pack: TopUp | undefined;
+  if ("naira" in choice) {
+    const naira = Math.round(choice.naira);
+    if (!Number.isFinite(naira) || naira < MIN_TOPUP_NAIRA) throw new HttpError(400, `The smallest top-up is ₦${MIN_TOPUP_NAIRA.toLocaleString("en-NG")}.`);
+    if (naira > MAX_TOPUP_NAIRA) throw new HttpError(400, `The largest top-up is ₦${MAX_TOPUP_NAIRA.toLocaleString("en-NG")}.`);
+    pack = { id: "custom", credits: creditsFor(naira), amount: naira * 100, label: "Custom" };
+  } else pack = TOPUPS.find((t) => t.id === choice.pack);
   if (!pack) throw new HttpError(404, "That pack is no longer offered.");
+  if (pack.credits < 1) throw new HttpError(400, "That amount buys no credits.");
   const reference = `fy_${crypto.randomUUID().replace(/-/g, "")}`;
   const { error } = await must().from("payments").insert({ reference, user_id: userId, item: pack.id, amount: pack.amount, credits: pack.credits });
   dbError(error);
