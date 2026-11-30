@@ -21,7 +21,7 @@ export const POST = aiRoute(
   Body,
   async (b) => {
     const chars = b.characters as Character[];
-    if (!features.ai) return { offline: true, data: null };
+    if (features.offline) return { offline: true, data: null };
     const ai = await structured({
       schema: CastAI,
       name: "style_and_cast",

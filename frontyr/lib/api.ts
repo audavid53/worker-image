@@ -27,7 +27,7 @@ export async function api<T>(url: string, body?: unknown, method = body === unde
 
 export interface Me {
   user: { id: string; name: string; email?: string; picture?: string; guest?: boolean } | null;
-  features: { google: boolean; ai: boolean; db: boolean; storage: boolean; video: boolean; replicate: boolean; billing: boolean; guest: boolean; email?: boolean };
+  features: { google: boolean; ai: boolean; offline?: boolean; db: boolean; storage: boolean; video: boolean; replicate: boolean; billing: boolean; guest: boolean; email?: boolean };
 }
 
 /** Upload a file: straight to Supabase Storage when configured, otherwise kept as a local object URL. */

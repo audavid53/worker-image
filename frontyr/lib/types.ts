@@ -572,6 +572,8 @@ export interface Project {
   type: VideoType;
   aspect: Aspect;
   idea: string;
+  /** Target length in seconds, as picked at creation (older projects: inferred from the script). */
+  seconds?: number;
   createdAt: string;
   updatedAt: string;
   phase: PhaseId;

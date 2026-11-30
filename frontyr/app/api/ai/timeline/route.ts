@@ -17,7 +17,7 @@ export const POST = aiRoute(
   Body,
   async (b) => {
     const p = b as unknown as Pick<Project, "script" | "characters" | "environments">;
-    if (!features.ai) return { offline: true, data: buildTimeline(p) };
+    if (features.offline) return { offline: true, data: buildTimeline(p) };
     const subjects = [
       ...p.characters.map((c) => `- ${c.id}: ${c.name} (character, ${c.blockout.height} m tall)`),
       ...p.environments.flatMap((e) => e.objects.filter((o) => o.animated).map((o) => `- ${o.id}: ${o.name} (prop in ${e.name})`)),

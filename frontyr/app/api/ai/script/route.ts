@@ -21,7 +21,7 @@ const Body = z.object({
 export const POST = aiRoute(
   Body,
   async (b) => {
-    if (!features.ai) {
+    if (features.offline) {
       const d = offlineDraft(b.idea, b.type, b.aspect);
       return { offline: true, data: { title: d.title, story: d.story, outline: d.outline, script: d.script, characters: d.characters, environments: d.environments, style: d.style } };
     }

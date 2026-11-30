@@ -7,7 +7,7 @@ import { HttpError } from "@/lib/server/errors";
 
 let client: OpenAI | null = null;
 export function openai(): OpenAI {
-  if (!env.openaiKey) throw new HttpError(501, "AI is not configured (OPENAI_API_KEY).");
+  if (!env.openaiKey) throw new HttpError(503, "AI generation is not set up on this server yet (OPENAI_API_KEY is missing).");
   if (!client) client = new OpenAI({ apiKey: env.openaiKey, maxRetries: 2, timeout: 120_000 });
   return client;
 }

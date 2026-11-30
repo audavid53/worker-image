@@ -32,7 +32,7 @@ export const POST = aiRoute(
   async (b) => {
     const env = b.environment as Environment;
     if (!env?.id || !Array.isArray(env.objects)) return Response.json({ error: "Invalid environment" }, { status: 400 });
-    if (!features.ai) return { offline: true, data: b.instruction ? offlineRefine(env, b.instruction) : offlineEnvironment(env) };
+    if (features.offline) return { offline: true, data: b.instruction ? offlineRefine(env, b.instruction) : offlineEnvironment(env) };
     const refining = !!b.instruction && env.objects.length > 0;
     const ai = await structured({
       schema: EnvironmentAI,

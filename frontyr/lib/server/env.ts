@@ -46,6 +46,11 @@ export const env = {
 export const features = {
   google: !!(env.googleClientId && env.googleClientSecret),
   ai: !!env.openaiKey,
+  /**
+   * Built-in template drafts stand in for the AI only in local dev. In production a missing key is an
+   * error the user sees, never a placeholder script dressed up as a real one.
+   */
+  offline: !env.openaiKey && e.NODE_ENV !== "production",
   db: !!(env.supabaseUrl && env.supabaseSecret),
   storage: !!(env.supabaseUrl && env.supabaseSecret),
   /** Video needs stored references (Supabase) and at least one provider key. */

@@ -16,7 +16,7 @@ const Body = z.object({
 });
 
 export const POST = aiRoute(Body, async (b) => {
-  if (!features.ai) return { offline: true, data: { ...offlinePath(b.action, b.start), reasoning: "Offline heuristic" } };
+  if (features.offline) return { offline: true, data: { ...offlinePath(b.action, b.start), reasoning: "Offline heuristic" } };
   const out = await structured({
     schema: PathAI,
     name: "path_plan",

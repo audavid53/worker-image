@@ -23,7 +23,7 @@ export const POST = aiRoute(
     b.reference = await reachable(b.reference, user.id);
     b.snapshot = await reachable(b.snapshot, user.id);
     const env = b.environment as Environment;
-    if (!features.ai) return { offline: true, data: { score: null, notes: "Vision check needs OPENAI_API_KEY. Your layout was not changed.", objects: env.objects } };
+    if (features.offline) return { offline: true, data: { score: null, notes: "Vision check needs OPENAI_API_KEY. Your layout was not changed.", objects: env.objects } };
     const ai = await structured({
       schema: VisionAI,
       name: "vision_check",

@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FilmSlate, Flask, Plus, SignOut, Trash } from "@phosphor-icons/react";
+import { FilmSlate, Flask, GearSix, Plus, SignOut, Trash } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
@@ -11,6 +11,7 @@ import { toast } from "@/components/ui/toast";
 import { useProjects } from "@/lib/store";
 import { useMe } from "@/lib/use-me";
 import { PaymentReturn } from "./top-up";
+import { ProjectSettings } from "./project-settings";
 import { LAB_SAMPLE_VERSION, labShortProject } from "@/lib/samples";
 import { PHASES } from "@/lib/types";
 import { api } from "@/lib/api";
@@ -20,6 +21,8 @@ export function StudioHome() {
   const router = useRouter();
   const me = useMe();
   const { projects, hydrated, put, remove } = useProjects();
+  const [settingsId, setSettingsId] = useState<string | null>(null);
+  const settingsProject = settingsId ? projects[settingsId] : undefined;
   const list = useMemo(() => Object.values(projects).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [projects]);
 
   useEffect(() => {
@@ -61,7 +64,15 @@ export function StudioHome() {
 
       {me && !me.features.ai ? (
         <div className="mt-4 rounded-2xl border border-amber/40 bg-amber/10 p-3 text-xs leading-relaxed text-[#8a5a00]">
-          <b>Offline mode.</b> No OpenAI key is configured, so generation uses built-in drafts. Add <code>OPENAI_API_KEY</code> to enable real scripts, images, voices and vision checks.
+          {me.features.offline ? (
+            <>
+              <b>Offline mode.</b> No OpenAI key is configured, so generation uses built-in drafts. Add <code>OPENAI_API_KEY</code> to enable real scripts, images, voices and vision checks.
+            </>
+          ) : (
+            <>
+              <b>AI is not connected.</b> <code>OPENAI_API_KEY</code> is not set on this server, so scripts, casts, sets and timelines can&apos;t be generated yet.
+            </>
+          )}
         </div>
       ) : null}
 
@@ -110,6 +121,9 @@ export function StudioHome() {
                       </span>
                     </span>
                   </Link>
+                  <Button size="iconSm" variant="ghost" aria-label={`Settings for ${p.title}`} onClick={() => setSettingsId(p.id)}>
+                    <GearSix weight="fill" className="text-muted-foreground" />
+                  </Button>
                   <Button
                     size="iconSm"
                     variant="ghost"
@@ -128,6 +142,8 @@ export function StudioHome() {
             })}
         </ul>
       )}
+
+      {settingsProject ? <ProjectSettings project={settingsProject} open onClose={() => setSettingsId(null)} /> : null}
 
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] bg-gradient-to-t from-background via-background to-transparent px-5 pb-[max(env(safe-area-inset-bottom),18px)] pt-6">
         <Button variant="primary" size="lg" className="w-full" onClick={() => router.push("/studio/new")}>

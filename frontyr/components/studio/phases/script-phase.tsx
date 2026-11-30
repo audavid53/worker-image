@@ -7,7 +7,7 @@ import { Chip } from "@/components/ui/chip";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
-import { api } from "@/lib/api";
+import { applyScript, requestScript, targetSeconds } from "@/lib/script-gen";
 import { useProjects } from "@/lib/store";
 import type { Character, Project, ScriptBlock } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
@@ -55,19 +55,8 @@ export function ScriptPhase({ project }: { project: Project }) {
   const doRewrite = async () => {
     setBusy(true);
     try {
-      const duration = Math.max(0, ...project.script.flatMap((b) => b.scenes.flatMap((s) => s.blocks.map((x) => x.end))));
-      const r = await api<{ offline: boolean; data: Pick<Project, "title" | "story" | "outline" | "script" | "characters" | "environments"> }>("/api/ai/script", {
-        idea: project.idea,
-        type: project.type === "skit" ? "skit" : "story",
-        aspect: project.aspect,
-        seconds: Math.max(15, Math.min(180, Math.round(duration) || 30)),
-        notes: `${notes}\n\nCurrent beats for reference:\n${project.script.map((b) => `${b.title}: ${b.summary}`).join("\n")}`,
-      });
-      update(project.id, (d) => {
-        Object.assign(d, r.data);
-        d.timeline = { duration: 0, beats: [], tracks: [], clips: [] };
-        d.approved = {};
-      });
+      const r = await requestScript(project, targetSeconds(project), `${notes}\n\nCurrent beats for reference:\n${project.script.map((b) => `${b.title}: ${b.summary}`).join("\n")}`);
+      update(project.id, (d) => applyScript(d, r.data));
       setRewrite(false);
       setNotes("");
       setPage(0);

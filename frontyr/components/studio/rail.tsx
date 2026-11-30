@@ -2,10 +2,12 @@
 // Collapsible left navigation rail. Collapsed: a green strip with vertical stage labels and a
 // notch that joins the active stage to the page. Expanded: a panel with each stage's status.
 import Link from "next/link";
-import { ArrowLeft, CheckCircle, FilmSlate, Coins, Cube, FilmStrip, Lock, Scroll, SidebarSimple, UsersThree, X } from "@phosphor-icons/react";
+import { useState } from "react";
+import { ArrowLeft, CheckCircle, FilmSlate, Coins, Cube, FilmStrip, GearSix, Lock, Scroll, SidebarSimple, UsersThree, X } from "@phosphor-icons/react";
 import { PHASES, type PhaseId, type Project } from "@/lib/types";
 import { useCredits } from "@/lib/use-credits";
 import { TopUp } from "./top-up";
+import { ProjectSettings } from "./project-settings";
 import { cn } from "@/lib/utils";
 
 export const STAGE_ICON: Record<PhaseId, typeof Scroll> = { script: Scroll, cast: UsersThree, environment: Cube, timeline: FilmSlate, render: FilmStrip };
@@ -27,6 +29,7 @@ export function unlockedIndex(p: Project) {
 export function Rail({ project, expanded, onExpand, onGo }: { project: Project; expanded: boolean; onExpand: (v: boolean) => void; onGo: (id: PhaseId) => void }) {
   const credits = useCredits();
   const maxOpen = unlockedIndex(project);
+  const [settings, setSettings] = useState(false);
   return (
     <>
       {/* Collapsed strip */}
@@ -83,6 +86,15 @@ export function Rail({ project, expanded, onExpand, onGo }: { project: Project; 
             </div>
             <p className="mt-5 text-[11px] font-bold uppercase tracking-widest text-white/70">{project.type} · {project.aspect}</p>
             <h2 className="text-2xl font-extrabold leading-tight">{project.title}</h2>
+            <button
+              onClick={() => {
+                onExpand(false);
+                setSettings(true);
+              }}
+              className="mt-3 inline-flex items-center gap-1.5 self-start rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold active:scale-95"
+            >
+              <GearSix weight="fill" className="size-4" /> Project settings
+            </button>
             <ol className="mt-5 space-y-2">
               {PHASES.map((ph, i) => {
                 const Icon = STAGE_ICON[ph.id];
@@ -125,6 +137,8 @@ export function Rail({ project, expanded, onExpand, onGo }: { project: Project; 
           <button className="flex-1 bg-[#16210c]/35 backdrop-blur-[2px]" aria-label="Close" onClick={() => onExpand(false)} />
         </div>
       ) : null}
+
+      <ProjectSettings project={project} open={settings} onClose={() => setSettings(false)} />
     </>
   );
 }

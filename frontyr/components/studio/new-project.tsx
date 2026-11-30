@@ -44,6 +44,7 @@ export function NewProject() {
         type,
         aspect,
         idea,
+        seconds,
         createdAt: now,
         updatedAt: now,
         phase: "script",
