@@ -16,6 +16,13 @@ Paystack ──► router.vercel.app/api/paystack ──┬─► studio.vercel.
 
 It has no dependencies and no database.
 
+## Live setup
+
+- Vercel project `paystack-router`, deployed from this folder (not Git-connected, so redeploy after changes).
+- **Paystack webhook URL:** `https://aesyr-paystack-router.vercel.app/api/paystack`
+- Routes: `frontyr` → `https://frontyr-beta.vercel.app/api/billing/webhook`.
+- Runs with `VERIFY_AT_DESTINATION=true` (frontyr's key is a write-only Vercel secret). To verify at the router too, add `PAYSTACK_SECRET_KEY` to the project and redeploy.
+
 ## How an event is matched to an app
 
 A route claims an event when **any** of its rules match:
