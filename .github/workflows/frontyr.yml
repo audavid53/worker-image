@@ -1,0 +1,30 @@
+# Typecheck, lint, unit tests and a production build for the Frontyr web app.
+name: frontyr
+
+on:
+  push:
+    paths: ["frontyr/**", ".github/workflows/frontyr.yml"]
+  pull_request:
+    paths: ["frontyr/**", ".github/workflows/frontyr.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontyr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontyr/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
