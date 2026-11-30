@@ -1,0 +1,19 @@
+{
+  "routes": [
+    {
+      "name": "studio",
+      "url": "https://studio-example.vercel.app/api/paystack/webhook",
+      "apps": ["studio"],
+      "plans": ["PLN_studio_monthly", "PLN_studio_yearly"],
+      "referencePrefixes": ["studio_"],
+      "hosts": ["studio-example.vercel.app"]
+    },
+    {
+      "name": "career-compass",
+      "url": "https://career-compass-example.vercel.app/api/webhooks/paystack",
+      "apps": ["career-compass"],
+      "referencePrefixes": ["cc_"]
+    }
+  ],
+  "unmatched": "all"
+}

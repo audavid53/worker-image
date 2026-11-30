@@ -1,0 +1,11 @@
+{
+  "name": "paystack-webhook-router",
+  "private": true,
+  "type": "module",
+  "description": "Receives the single Paystack webhook and forwards each event to the app it belongs to.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "send-test": "node scripts/send-test-event.mjs"
+  }
+}
