@@ -129,3 +129,23 @@ test("GET status shows routes without URLs paths or secrets", async () => {
   assert.ok(!JSON.stringify(body).includes("/api/paystack"));
   assert.ok(!JSON.stringify(body).includes("byp"));
 });
+
+test("without a key, VERIFY_AT_DESTINATION forwards well-formed signatures and lets apps check them", async () => {
+  const ev = { event: "charge.success", data: { metadata: { app: "studio" } } };
+  const e = env({ PAYSTACK_SECRET_KEY: "", VERIFY_AT_DESTINATION: "true" });
+  assert.throws(() => loadConfig(env({ PAYSTACK_SECRET_KEY: "" })), /VERIFY_AT_DESTINATION/);
+  const ok = await run(paystack(ev, { secret: "sk_any" }), e);
+  assert.equal(ok.res.status, 200);
+  assert.equal(ok.calls.length, 1);
+  const junk = new Request("https://r/api", { method: "POST", headers: { "x-paystack-signature": "nope" }, body: "{}" });
+  assert.equal((await run(junk, e)).res.status, 401);
+  // An app that rejects the signature makes the router answer 502; its reply goes to the log only.
+  const logs = [];
+  const res = await handleWebhook(paystack(ev, { secret: "sk_any" }), e, {
+    fetchImpl: async () => new Response('{"error":"Invalid signature"}', { status: 401 }), log: (l) => logs.push(l),
+  });
+  assert.equal(res.status, 502);
+  assert.ok(!JSON.stringify(await res.json()).includes("Invalid signature"));
+  assert.ok(logs[0].includes("Invalid signature"));
+  assert.equal((await handleStatus(e).json()).signatureCheckedBy, "destination apps only");
+});

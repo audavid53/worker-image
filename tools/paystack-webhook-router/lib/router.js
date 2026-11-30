@@ -25,13 +25,17 @@ const lower = (xs) => xs.map((x) => x.toLowerCase());
 /**
  * Reads the router config from environment variables.
  *  PAYSTACK_SECRET_KEY   sk_live_… (comma-separate several, e.g. live and test, to accept either)
+ *  VERIFY_AT_DESTINATION "true" to run without PAYSTACK_SECRET_KEY: the router then forwards events
+ *                        unverified and relies on each app checking the signature (they must).
  *  WEBHOOK_ROUTES        JSON, see routes.example.json
  *  FORWARD_TIMEOUT_MS    per-destination timeout, default 8000
  *  ENFORCE_PAYSTACK_IPS  "true" to also reject requests that don't come from Paystack's IPs
  */
 export function loadConfig(env) {
   const secrets = list((env.PAYSTACK_SECRET_KEY ?? "").split(","));
-  if (!secrets.length) throw new ConfigError("PAYSTACK_SECRET_KEY is not set");
+  const verifyAtDestination = String(env.VERIFY_AT_DESTINATION ?? "").toLowerCase() === "true";
+  if (!secrets.length && !verifyAtDestination)
+    throw new ConfigError("PAYSTACK_SECRET_KEY is not set (or set VERIFY_AT_DESTINATION=true)");
 
   let raw;
   try {
@@ -83,6 +87,7 @@ export function loadConfig(env) {
   const timeoutMs = Number(env.FORWARD_TIMEOUT_MS ?? 8000);
   return {
     secrets,
+    verifyAtDestination: !secrets.length,
     routes,
     unmatched,
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 8000,
@@ -197,8 +202,12 @@ export async function forward(route, rawBody, signature, { fetchImpl = fetch, ti
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
-    await res.arrayBuffer().catch(() => {});
-    return { route: route.name, ok: res.status >= 200 && res.status < 300, status: res.status, ms: Date.now() - started };
+    const ok = res.status >= 200 && res.status < 300;
+    const text = await res.text().catch(() => "");
+    return {
+      route: route.name, ok, status: res.status, ms: Date.now() - started,
+      ...(!ok && { reply: text.replace(/\s+/g, " ").slice(0, 160) }),
+    };
   } catch (e) {
     const error = e?.name === "TimeoutError" ? `timed out after ${timeoutMs}ms` : String(e?.message ?? e);
     return { route: route.name, ok: false, error, ms: Date.now() - started };
@@ -230,7 +239,12 @@ export async function handleWebhook(request, env, { fetchImpl = fetch, log = con
 
   const rawBody = Buffer.from(await request.arrayBuffer());
   const signature = request.headers.get("x-paystack-signature") ?? "";
-  if (!verifySignature(rawBody, signature, config.secrets)) return json(401, { error: "invalid signature" });
+  if (config.verifyAtDestination) {
+    // No key here: only check the shape; every app still verifies the HMAC itself.
+    if (!/^[a-f0-9]{128}$/i.test(signature)) return json(401, { error: "invalid signature" });
+  } else if (!verifySignature(rawBody, signature, config.secrets)) {
+    return json(401, { error: "invalid signature" });
+  }
 
   let event;
   try {
@@ -246,10 +260,12 @@ export async function handleWebhook(request, env, { fetchImpl = fetch, log = con
   );
   const ok = results.every((r) => r.ok);
   log(JSON.stringify({ level: ok ? "info" : "warn", msg: "routed", ...facts, reason, results }));
+  // The reply snippets stay in the logs; the caller only learns route names and statuses.
+  const summary = results.map(({ reply, ...r }) => r);
 
   // Any failed destination → non-2xx, so Paystack retries the delivery (to every matched app again;
   // webhook handlers must be idempotent on the reference anyway, as Paystack's docs require).
-  return json(ok ? 200 : 502, { ok, event: facts.event, reason, results });
+  return json(ok ? 200 : 502, { ok, event: facts.event, reason, results: summary });
 }
 
 /** GET: a health check that shows whether the config loads, without exposing URLs or secrets. */
@@ -258,6 +274,7 @@ export function handleStatus(env) {
     const c = loadConfig(env);
     return json(200, {
       ok: true,
+      signatureCheckedBy: c.verifyAtDestination ? "destination apps only" : "router and destination apps",
       secretKeys: c.secrets.map((s) => (s.startsWith("sk_test_") ? "test" : s.startsWith("sk_live_") ? "live" : "unknown")),
       unmatched: c.unmatched,
       routes: c.routes.map((r) => ({
