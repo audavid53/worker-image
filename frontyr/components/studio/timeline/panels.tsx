@@ -7,31 +7,28 @@ import { Chip, Segmented } from "@/components/ui/chip";
 import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api, uploadFile } from "@/lib/api";
-import { CAMERA_PRESETS, clampSize, describeCamera, sizeLabel, solveCamera } from "@/lib/camera";
+import { addKey, ANGLE_LABEL, CAMERA_COLOR, describeCamera, HEIGHT_LABEL, keyIndexAt, shotLabel, SIZE_LABEL, sortedKeys } from "@/lib/camera";
 import { useEditor } from "@/lib/editor-store";
 import { actionStart } from "@/lib/timeline-ops";
-import { beatAt, lookupAt, subjectName } from "@/lib/scene-state";
+import { beatAt, subjectName } from "@/lib/scene-state";
 import {
   ACTION_MOTIONS,
-  ANGLES,
-  CAMERA_IDS,
-  FOCUS_PARTS,
-  FRAMES,
-  HEIGHTS,
+  CAMERA_ANGLES,
+  CAMERA_HEIGHTS,
   HOLD_PLACES,
+  SHOT_SIZES,
   POSES,
   type Look,
   type ActionClip,
-  type CameraParams,
+  type CameraKey,
   type DialogueClip,
-  type Focus,
   type Project,
   type ShotClip,
   type SoundClip,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ensureSections, insertKey, removeKey, sectionIndex } from "@/lib/keys";
-import type { MotionSection, PathPoint } from "@/lib/types";
+import type { MotionSection } from "@/lib/types";
 import { KeyLane, PacingLane } from "./key-lanes";
 import { HOLD_WORDS, MOTION_INFO, POSE_INFO } from "@/lib/motions";
 import { movementWords, shotsInRange } from "@/lib/render";
@@ -369,268 +366,137 @@ function ActionKeyLanes({ clip, patch, color }: { clip: ActionClip; patch: Patch
 
 /* ───────────────────────── Camera ───────────────────────── */
 
-export type CameraSection = "edit" | "focus" | "position" | "frame" | "motion" | "path";
+// A shot is a list of camera keys. Each key: who it is on, where (front · side · back), height
+// (low · eye · high), size (wide · medium · close). The camera rides with the subject and blends
+// from key to key, so one shot with several keys is a oner. See lib/camera.ts.
 
-/** Start a free camera where the shot's previous camera was, with a short move to the right. */
-export function seedFreePath(project: Project, clip: ShotClip): PathPoint[] {
-  const solved = solveCamera(clip.params, lookupAt(project, clip.start), 0, 16 / 9, clip.start);
-  const p = solved?.position ?? [0, 1.6, 6];
-  const t = solved?.target ?? [0, 1, 0];
-  const f = [t[0] - p[0], t[2] - p[2]];
-  const l = Math.hypot(f[0], f[1]) || 1;
-  const right = [-f[1] / l, f[0] / l];
-  const r2 = (n: number) => Math.round(n * 100) / 100;
-  return [
-    { x: r2(p[0]), y: r2(Math.max(0.2, p[1])), z: r2(p[2]) },
-    { x: r2(p[0] + right[0] * 1.5), y: r2(Math.max(0.2, p[1])), z: r2(p[2] + right[1] * 1.5) },
-  ];
+export type CameraSection = "key" | "shot";
+
+function subjectsOf(project: Project) {
+  return [...project.characters.map((c) => ({ id: c.id, name: c.name, color: c.color })), ...project.environments.flatMap((e) => e.objects.filter((o) => o.animated).map((o) => ({ id: o.id, name: o.name, color: "#ffb020" })))];
 }
 
-/** The free camera's path tools: draw, heights, then focus keys and speed keys along it. */
-function FreeCameraPath({ project, clip, patch }: { project: Project; clip: ShotClip; patch: Patch<ShotClip> }) {
-  const draw = useEditor((s) => s.drawPath);
-  const setDraw = useEditor((s) => s.setDrawPath);
-  const setPreviewMode = useEditor((s) => s.setPreviewMode);
-  const [fSel, setFSel] = useState(0);
-  const [pt, setPt] = useState(0);
-  const color = CAMERA_PRESETS.C6.color;
-  const p = clip.params;
-  const path = p.path ?? [];
-  const focusSections = p.focusSections?.length ? p.focusSections : [p.focus];
-  const fKeys = (p.focusKeys ?? []).slice(0, focusSections.length - 1);
-  const fi = Math.min(fSel, focusSections.length - 1);
-  const pi = Math.min(pt, Math.max(0, path.length - 1));
+function SubjectChips({ project, value, onChange, allowEmpty }: { project: Project; value: string[]; onChange: (ids: string[]) => void; allowEmpty?: boolean }) {
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-2">
-        <button onClick={() => (setPreviewMode("edit"), setDraw(!draw))} className={cn("flex flex-col items-center gap-1 rounded-[18px] py-3 text-[11px] font-extrabold", draw ? "text-white" : "")} style={{ background: draw ? color : `${color}1f`, color: draw ? undefined : color }}>
-          <HandTap weight="fill" className="size-6" /> {draw ? "Tap floor…" : "Draw path"}
-        </button>
-        <button onClick={() => patch((c) => void (c.params.path = seedFreePath(project, c)))} className="flex flex-col items-center gap-1 rounded-[18px] bg-violet/12 py-3 text-[11px] font-extrabold text-violet">
-          <MagicWand weight="fill" className="size-6" /> From shot
-        </button>
-        <button onClick={() => patch((c) => void (c.params.path = []))} disabled={!path.length} className="flex flex-col items-center gap-1 rounded-[18px] bg-red-50 py-3 text-[11px] font-extrabold text-red-500 disabled:opacity-40">
-          <Eraser weight="fill" className="size-6" /> Clear
-        </button>
-      </div>
-      {path.length ? (
-        <Section title={`Point ${pi + 1} of ${path.length} · height ${(path[pi]?.y ?? 1.6).toFixed(1)} m`}>
-          <div className="flex flex-wrap gap-1.5">
-            {path.map((_, i) => (
-              <Chip key={i} className="h-8" active={i === pi} color={color} onClick={() => setPt(i)}>
-                {i + 1}
-              </Chip>
-            ))}
-          </div>
-          <input type="range" min={0.1} max={8} step={0.1} value={path[pi]?.y ?? 1.6} onChange={(e) => patch((c) => void (c.params.path = (c.params.path ?? []).map((q, j) => (j === pi ? { ...q, y: Number(e.target.value) } : q))))} className="w-full accent-[var(--brand-500)]" />
-        </Section>
-      ) : (
-        <p className="text-[11.5px] text-muted-foreground">Tap “Draw path” and tap the floor in the 3D view to lay the camera’s route, or start from where this shot’s camera is.</p>
-      )}
-      <div className="space-y-3 rounded-[18px] bg-black/[0.03] p-3">
-        <KeyLane
-          title="Focus · what it looks at"
-          keys={fKeys}
-          start={clip.start}
-          end={clip.end}
-          selected={fi}
-          color={color}
-          onSelect={setFSel}
-          onAddKey={(u) =>
-            patch((c) => {
-              const secs = c.params.focusSections?.length ? c.params.focusSections : [c.params.focus];
-              const r = insertKey(c.params.focusKeys?.slice(0, secs.length - 1), secs, u);
-              if (r) ((c.params.focusKeys = r.keys), (c.params.focusSections = r.values), setFSel(sectionIndex(r.keys, u)));
-            })
-          }
-          onRemoveKey={(i) =>
-            patch((c) => {
-              const secs = c.params.focusSections?.length ? c.params.focusSections : [c.params.focus];
-              const r = removeKey(c.params.focusKeys ?? [], secs, i);
-              ((c.params.focusKeys = r.keys), (c.params.focusSections = r.values), (c.params.focus = r.values[0]), setFSel(Math.max(0, i)));
-            })
-          }
-          onMoveKey={(k) => patch((c) => void (c.params.focusKeys = k))}
-          section={(i, on) => (
-            <span className="absolute inset-0 flex items-center px-1.5 text-[10.5px] font-extrabold" style={{ background: on ? color : `${color}33`, color: on ? "#fff" : color }}>
-              <span className="truncate">{focusSections[i]?.subjectIds.map((id) => subjectName(project, id)).join(" + ") || "—"}</span>
-            </span>
-          )}
-        />
-        <FocusPicker
-          project={project}
-          focus={focusSections[fi]}
-          onChange={(f) =>
-            patch((c) => {
-              const secs = [...(c.params.focusSections?.length ? c.params.focusSections : [c.params.focus])];
-              secs[fi] = f;
-              c.params.focusSections = secs;
-              c.params.focusKeys = c.params.focusKeys ?? [];
-              if (fi === 0) c.params.focus = f;
-            })
-          }
-        />
-        <PacingLane title="Spacing along the path" timing={p.timing} start={clip.start} end={clip.end} color={color} onChange={(t) => patch((c) => void (c.params.timing = t))} />
-      </div>
+    <div className="flex flex-wrap gap-1.5">
+      {subjectsOf(project).map((s) => {
+        const on = value.includes(s.id);
+        return (
+          <Chip
+            key={s.id}
+            active={on}
+            color={s.color}
+            className="h-9"
+            onClick={() => {
+              const ids = on ? value.filter((x) => x !== s.id) : [...value, s.id];
+              if (ids.length || allowEmpty) onChange(ids);
+            }}
+          >
+            {s.name}
+          </Chip>
+        );
+      })}
     </div>
   );
 }
 
-function FocusPicker({ project, focus, onChange }: { project: Project; focus: Focus; onChange: (f: Focus) => void }) {
-  const subjects = [...project.characters.map((c) => ({ id: c.id, name: c.name, color: c.color })), ...project.environments.flatMap((e) => e.objects.filter((o) => o.animated).map((o) => ({ id: o.id, name: o.name, color: "#ffb020" })))];
+/** The camera keys of a shot: pick one (the playhead jumps to it), then set its framing. */
+function CameraKeys({ project, clip, patch }: { project: Project; clip: ShotClip; patch: Patch<ShotClip> }) {
+  const t = useEditor((s) => s.t);
+  const setT = useEditor((s) => s.setT);
+  const dur = Math.max(0.01, clip.end - clip.start);
+  const frac = Math.min(1, Math.max(0, (t - clip.start) / dur));
+  const keys = sortedKeys(clip.params);
+  const ki = keyIndexAt(clip.params, frac);
+  const k = keys[ki];
+  const onKey = keys.some((x) => Math.abs(x.at - frac) < 0.01);
+  const setKey = (fn: (k: CameraKey) => void) =>
+    patch((c) => {
+      const ks = sortedKeys(c.params);
+      fn(ks[ki]);
+      c.params.keys = ks;
+      c.label = shotLabel(c.params);
+    });
+  if (!k) return null;
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-1.5">
-        {subjects.map((s) => {
-          const on = focus.subjectIds.includes(s.id);
-          return (
-            <Chip
-              key={s.id}
-              active={on}
-              color={s.color}
-              className="h-9"
-              onClick={() => {
-                const ids = on ? focus.subjectIds.filter((x) => x !== s.id) : [...focus.subjectIds, s.id];
-                if (ids.length) onChange({ ...focus, subjectIds: ids });
-              }}
-            >
-              {s.name}
+    <div className="space-y-3">
+      <Section title={`Keys · ${keys.length === 1 ? "one framing" : "a oner through " + keys.length + " framings"}`}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {keys.map((x, i) => (
+            <Chip key={i} active={i === ki} color={CAMERA_COLOR} className="h-9" onClick={() => setT(clip.start + x.at * dur)}>
+              {i + 1} · {(clip.start + x.at * dur).toFixed(1)}s
             </Chip>
-          );
-        })}
-      </div>
-      <Segmented value={focus.part} onChange={(v) => onChange({ ...focus, part: v })} options={FOCUS_PARTS.map((p) => ({ value: p, label: p }))} />
+          ))}
+          <Chip
+            className="h-9"
+            disabled={onKey}
+            onClick={() =>
+              patch((c) => {
+                addKey(c.params, frac);
+                c.label = shotLabel(c.params);
+              })
+            }
+          >
+            <Plus weight="bold" /> Key at playhead
+          </Chip>
+        </div>
+      </Section>
+      <Section title="On">
+        <SubjectChips project={project} value={k.on} onChange={(ids) => setKey((x) => void (x.on = ids))} />
+      </Section>
+      <Section title="Where">
+        <ChipGrid values={CAMERA_ANGLES} value={k.angle} onPick={(v) => setKey((x) => void (x.angle = v))} color={CAMERA_COLOR} label={(v) => ANGLE_LABEL[v]} />
+        {k.angle !== "front" || k.side ? <Segmented value={k.side ?? "left"} onChange={(v) => setKey((x) => void (x.side = v))} options={[{ value: "left", label: "Their left" }, { value: "right", label: "Their right" }]} /> : null}
+      </Section>
+      <Section title="Height">
+        <Segmented value={k.height} onChange={(v) => setKey((x) => void (x.height = v))} options={CAMERA_HEIGHTS.map((h) => ({ value: h, label: HEIGHT_LABEL[h] }))} />
+      </Section>
+      <Section title="Size">
+        <Segmented value={k.size} onChange={(v) => setKey((x) => void (x.size = v))} options={SHOT_SIZES.map((h) => ({ value: h, label: SIZE_LABEL[h] }))} />
+      </Section>
+      <Section title="Look at (over the shoulder, a reaction past someone)">
+        <SubjectChips project={project} value={k.look ?? []} allowEmpty onChange={(ids) => setKey((x) => void (x.look = ids.length ? ids.filter((id) => !x.on.includes(id)) : undefined))} />
+      </Section>
+      {keys.length > 1 ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            patch((c) => {
+              const ks = sortedKeys(c.params);
+              ks.splice(ki, 1);
+              if (ks.length) ks[0].at = Math.min(ks[0].at, ki === 0 ? 0 : ks[0].at);
+              c.params.keys = ks;
+              c.label = shotLabel(c.params);
+            })
+          }
+        >
+          Delete key {ki + 1}
+        </Button>
+      ) : null}
     </div>
   );
 }
 
 export function CameraPanel({ project, clip, patch, section }: { project: Project; clip: ShotClip; patch: Patch<ShotClip>; section: CameraSection }) {
-  const p = clip.params;
-  const preset = CAMERA_PRESETS[p.camera];
-  const set = (fn: (x: CameraParams) => void) => patch((c) => fn(c.params));
   const banner = (
-    <div className="rounded-[18px] p-3 text-[12.5px] font-medium leading-snug text-white" style={{ background: `linear-gradient(135deg, ${preset.color}, ${preset.color}cc)` }}>
+    <div className="rounded-[18px] p-3 text-[12.5px] font-medium leading-snug text-white" style={{ background: `linear-gradient(135deg, ${CAMERA_COLOR}, ${CAMERA_COLOR}cc)` }}>
       <p className="mb-0.5 text-[10px] font-extrabold uppercase tracking-widest opacity-80">{clip.shotId} · recorded as</p>
-      {describeCamera(p, (id) => subjectName(project, id))}
+      {describeCamera(clip, (id) => subjectName(project, id))}
     </div>
   );
-
-  if (section === "path") return <FreeCameraPath project={project} clip={clip} patch={patch} />;
-  if (section === "edit")
-    return (
-      <div className="space-y-3">
-        {banner}
-        <Section title="Camera">
-          <div className="grid grid-cols-6 gap-1.5">
-            {CAMERA_IDS.map((id) => {
-              const c = CAMERA_PRESETS[id];
-              const on = p.camera === id;
-              return (
-                <button
-                  key={id}
-                  onClick={() =>
-                    patch((cl) => {
-                      if (c.mode === "free" && !cl.params.path?.length) cl.params.path = seedFreePath(project, cl);
-                      cl.params.camera = id;
-                      cl.params.size = clampSize(id, cl.params.size);
-                      cl.label = c.name;
-                      if ((c.mode === "pov" || c.mode === "shoulder") && !cl.params.anchorId) cl.params.anchorId = project.characters.find((ch) => !cl.params.focus.subjectIds.includes(ch.id))?.id;
-                    })
-                  }
-                  className={cn("rounded-[16px] py-2.5 text-center text-[12px] font-extrabold transition", on ? "text-white shadow" : "")}
-                  style={on ? { background: c.color } : { background: `${c.color}1c`, color: c.color }}
-                >
-                  {id}
-                  <span className="block text-[9.5px] font-bold opacity-80">{c.short}</span>
-                </button>
-              );
-            })}
-          </div>
-        </Section>
-        {(preset.mode === "pov" || preset.mode === "shoulder") && (
-          <Section title={preset.mode === "pov" ? "Through whose eyes" : "Over whose shoulder"}>
-            <div className="flex flex-wrap gap-1.5">
-              {project.characters.map((c) => (
-                <Chip key={c.id} active={p.anchorId === c.id} color={c.color} className="h-9" onClick={() => set((x) => void (x.anchorId = c.id))}>
-                  {c.name}
-                </Chip>
-              ))}
-            </div>
-            {preset.mode === "shoulder" ? <Segmented value={p.shoulder ?? "right"} onChange={(v) => set((x) => void (x.shoulder = v))} options={[{ value: "left", label: "Left shoulder" }, { value: "right", label: "Right shoulder" }]} /> : null}
-          </Section>
-        )}
-        <Section title="Look for this shot">
-          <LookFields look={clip.look} onChange={(l) => patch((c) => void (c.look = l))} inherit={project.timeline.beats.find((b) => clip.start >= b.start && clip.start < b.end)?.look?.lighting ?? project.environments.find((e) => e.id === project.timeline.beats.find((b) => clip.start >= b.start && clip.start < b.end)?.environmentId)?.lighting ?? project.style.lighting} />
-        </Section>
-        <Times start={clip.start} end={clip.end} onChange={(s, e) => patch((c) => ((c.start = Math.max(0, s)), (c.end = Math.max(s + 0.1, e))))} />
-      </div>
-    );
-  if (section === "focus")
-    return (
-      <div className="space-y-3">
-        <p className="text-[12px] text-muted-foreground">Every camera points at the focus. Tap several subjects to frame a group.</p>
-        <FocusPicker project={project} focus={p.focus} onChange={(f) => set((x) => void (x.focus = f))} />
-      </div>
-    );
-  if (section === "position")
-    return (
-      <div className="space-y-3">
-        {preset.canAngle ? (
-          <Section title="Angle around the focus">
-            <ChipGrid values={ANGLES} value={p.angle} onPick={(v) => set((x) => void (x.angle = v))} color={preset.color} />
-          </Section>
-        ) : (
-          <p className="text-[12px] text-muted-foreground">{preset.name} is locked to {preset.mode === "pov" ? "a character's eyes" : "a shoulder"} — pick whose in Edit.</p>
-        )}
-        {preset.canHeight ? (
-          <Section title="Height">
-            <Segmented value={p.height} onChange={(v) => set((x) => void (x.height = v))} options={HEIGHTS.map((h) => ({ value: h, label: h }))} />
-          </Section>
-        ) : null}
-      </div>
-    );
-  if (section === "frame")
-    return (
-      <div className="space-y-3">
-        {preset.sizes.length ? (
-          <Section title="Zoom">
-            <ChipGrid values={["extreme-wide", "wide", "full", "medium", "medium-close", "close", "extreme-close"] as const} allowed={preset.sizes} value={clampSize(p.camera, p.size)} onPick={(v) => set((x) => void (x.size = v))} color={preset.color} label={sizeLabel} />
-          </Section>
-        ) : (
-          <p className="text-[12px] text-muted-foreground">POV has a fixed lens.</p>
-        )}
-        {preset.canFrame ? (
-          <Section title="Where the subject sits">
-            <Segmented value={p.frame} onChange={(v) => set((x) => void (x.frame = v))} options={FRAMES.map((f) => ({ value: f, label: f }))} />
-          </Section>
-        ) : null}
-      </div>
-    );
+  if (section === "key") return <CameraKeys project={project} clip={clip} patch={patch} />;
+  const beat = project.timeline.beats.find((b) => clip.start >= b.start && clip.start < b.end);
   return (
     <div className="space-y-3">
       {banner}
-      <ChipGrid values={preset.motions} value={preset.motions.includes(p.motion) ? p.motion : "static"} onPick={(v) => set((x) => void (x.motion = v))} color={preset.color} />
-      {p.motion !== "static" ? (
-        <label className="flex items-center gap-3 text-[11px] font-bold text-muted-foreground">
-          Amount
-          <input type="range" min={0.1} max={1} step={0.05} value={p.motionAmount} onChange={(e) => set((x) => void (x.motionAmount = Number(e.target.value)))} className="flex-1 accent-[var(--brand-500)]" />
-        </label>
-      ) : null}
-      {p.motion !== "static" && p.motion !== "handheld" ? <PacingLane title="Spacing of the move" timing={p.timing} start={clip.start} end={clip.end} color={preset.color} onChange={(t) => set((x) => void (x.timing = t))} /> : null}
-      <Section title="Second focus — the move ends on it">
-        {p.endFocus ? (
-          <>
-            <FocusPicker project={project} focus={p.endFocus} onChange={(f) => set((x) => void (x.endFocus = f))} />
-            <Button size="sm" variant="ghost" onClick={() => set((x) => void (x.endFocus = undefined))}>
-              Remove second focus
-            </Button>
-          </>
-        ) : (
-          <Chip onClick={() => set((x) => void (x.endFocus = { ...x.focus }))}>
-            <Plus weight="bold" /> Add second focus
-          </Chip>
-        )}
+      <Section title="Feel">
+        <Segmented value={clip.params.handheld ? "hand" : "locked"} onChange={(v) => patch((c) => void (c.params.handheld = v === "hand" || undefined))} options={[{ value: "locked", label: "Smooth" }, { value: "hand", label: "Handheld" }]} />
       </Section>
+      <Section title="Look for this shot">
+        <LookFields look={clip.look} onChange={(l) => patch((c) => void (c.look = l))} inherit={beat?.look?.lighting ?? project.environments.find((e) => e.id === beat?.environmentId)?.lighting ?? project.style.lighting} />
+      </Section>
+      <Times start={clip.start} end={clip.end} onChange={(s, e) => patch((c) => ((c.start = Math.max(0, s)), (c.end = Math.max(s + 0.1, e))))} />
     </div>
   );
 }

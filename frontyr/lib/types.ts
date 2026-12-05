@@ -168,7 +168,8 @@ export interface Character {
 
 /* ───────────────────────── Environments ───────────────────────── */
 
-export const PRIMITIVES = ["box", "cylinder", "sphere", "cone", "capsule", "plane", "torus"] as const;
+/** "car" is a block vehicle (body, bumper, lights, pillars, roof) colour-coded front and back; scale = width × height × length. */
+export const PRIMITIVES = ["box", "cylinder", "sphere", "cone", "capsule", "plane", "torus", "car"] as const;
 export type Primitive = (typeof PRIMITIVES)[number];
 
 export interface SceneObject {
@@ -231,60 +232,16 @@ export interface Track {
   color: string;
 }
 
-export const ACTION_MOTIONS = [
-  "idle",
-  "walk",
-  "run",
-  "plant",
-  "push",
-  "talk",
-  "gesture",
-  "point",
-  "gather",
-  "stop",
-  "wag",
-  "shrug",
-  "protest",
-  "startle",
-  "reach",
-  "take",
-  "place",
-  "catch",
-  "aim",
-  "swing",
-  "type",
-  "tinker",
-  "turn",
-  "sit",
-  "jump",
-  "spring",
-  "flail",
-  "fall",
-  "lie",
-  "celebrate",
-  "slump",
-] as const;
+/**
+ * What a body does during an action. Kept short on purpose: the render holds poses, so the acting
+ * reaches the video model through each action's label and notes; these drive the preview and the
+ * verb in the prompt.
+ */
+export const ACTION_MOTIONS = ["idle", "walk", "run", "ride", "talk", "point", "reach", "turn", "sit", "kneel", "jump", "fall"] as const;
 export type ActionMotion = (typeof ACTION_MOTIONS)[number];
 
-export const POSES = [
-  "stand",
-  "arms-out",
-  "hands-on-hips",
-  "hand-on-hip",
-  "crossed-arms",
-  "point",
-  "stop-hand",
-  "hands-up",
-  "hand-to-head",
-  "reach",
-  "aim",
-  "ready",
-  "sit",
-  "sit-reach",
-  "crouch",
-  "lie",
-  "slump",
-] as const;
+/** The shape a body holds: what a block-out shows the model as the target pose. */
+export const POSES = ["stand", "sit", "crouch", "kneel", "lie", "arms-out", "hands-up", "point", "reach"] as const;
 export type Pose = (typeof POSES)[number];
 
 export interface PathPoint {
@@ -339,12 +296,12 @@ export interface ActionClip extends ClipBase {
   timing?: SpeedTiming;
   /** A UniMate / Blender motion job animating this clip. */
   motionJob?: { id: string; status: "queued" | "running" | "succeeded" | "failed"; error?: string };
-  /** Objects only: who holds or carries it during this clip. Its own path is ignored while held. */
+  /** Who holds or carries this subject during the clip (a prop in a hand, a driver in a car, a board under a rider). Its own path is ignored while held. */
   holder?: Holder;
 }
 
-/** Where a held object rides on its holder. */
-export const HOLD_PLACES = ["right-hand", "left-hand", "both-hands", "on-top"] as const;
+/** Where a held object (or a riding character) sits on its holder: seat = inside a vehicle, feet = a board under the holder's feet. */
+export const HOLD_PLACES = ["right-hand", "left-hand", "both-hands", "on-top", "seat", "feet"] as const;
 export type HoldPlace = (typeof HOLD_PLACES)[number];
 export interface Holder {
   id: string; // character or object
@@ -383,71 +340,38 @@ export interface SceneClip extends ClipBase {
 }
 
 /* Camera system ------------------------------------------------------- */
+// A shot is a list of camera keys. Each key answers three questions about one subject:
+// which side the camera is on, how high it is and how big the subject is. The camera rides with
+// the subject between keys and blends from one key to the next, so a single shot can be a oner
+// that follows, leads, orbits, pushes and cranes (see lib/camera.ts and docs/reference-oner-blockout.md).
 
-export const CAMERA_IDS = ["C1", "C2", "C3", "C4", "C5", "C6"] as const;
-export type CameraId = (typeof CAMERA_IDS)[number];
+export const CAMERA_ANGLES = ["front", "side", "back"] as const;
+export type CameraAngle = (typeof CAMERA_ANGLES)[number];
 
-export const SHOT_SIZES = ["extreme-wide", "wide", "full", "medium", "medium-close", "close", "extreme-close"] as const;
+export const CAMERA_HEIGHTS = ["low", "eye", "high"] as const;
+export type CameraHeight = (typeof CAMERA_HEIGHTS)[number];
+
+export const SHOT_SIZES = ["wide", "medium", "close"] as const;
 export type ShotSize = (typeof SHOT_SIZES)[number];
 
-export const ANGLES = ["front", "three-quarter-left", "left", "back-left", "back", "back-right", "right", "three-quarter-right"] as const;
-export type CameraAngle = (typeof ANGLES)[number];
-
-export const HEIGHTS = ["ground", "low", "eye", "high", "overhead"] as const;
-export type CameraHeight = (typeof HEIGHTS)[number];
-
-export const FRAMES = ["left", "center", "right"] as const;
-export type Frame = (typeof FRAMES)[number];
-
-export const MOTIONS = [
-  "static",
-  "dolly-in",
-  "dolly-out",
-  "truck-left",
-  "truck-right",
-  "pan-left",
-  "pan-right",
-  "tilt-up",
-  "tilt-down",
-  "crane-up",
-  "crane-down",
-  "arc-left",
-  "arc-right",
-  "dolly-zoom",
-  "handheld",
-] as const;
-export type CameraMotion = (typeof MOTIONS)[number];
-
-export const FOCUS_PARTS = ["full", "upper", "face", "hands", "feet"] as const;
-export type FocusPart = (typeof FOCUS_PARTS)[number];
-
-export interface Focus {
-  subjectIds: string[]; // one subject, or a group
-  part: FocusPart;
+export interface CameraKey {
+  /** Fraction (0..1) of the shot where the camera reaches this framing. */
+  at: number;
+  /** The subject (or group) the camera is placed around and frames. */
+  on: string[];
+  /** Aim at these instead (over-the-shoulder, a reaction past someone). Missing = aim at `on`. */
+  look?: string[];
+  angle: CameraAngle;
+  height: CameraHeight;
+  size: ShotSize;
+  /** The subject's left or right side (for side, and the slight offset of front and back). Missing = keep the side the camera is already on. */
+  side?: "left" | "right";
 }
 
 export interface CameraParams {
-  camera: CameraId;
-  focus: Focus;
-  size: ShotSize;
-  angle: CameraAngle;
-  height: CameraHeight;
-  frame: Frame;
-  motion: CameraMotion;
-  motionAmount: number; // 0..1
-  /** Motion adds a second focus: the camera re-frames from `focus` to `endFocus` over the shot. */
-  endFocus?: Focus;
-  /** C4: whose eyes we look through. C5: whose shoulder is in the foreground. */
-  anchorId?: string;
-  shoulder?: "left" | "right";
-  lens?: number; // mm (35mm full-frame equivalent)
-  /** C6 free camera: its own path (x, y, z control points), travelled over the shot. */
-  path?: PathPoint[];
-  /** Spacing of the move: C6 along its path; other cameras along their dolly, truck, arc... */
-  timing?: SpeedTiming;
-  /** C6: focus keys; focusSections has focusKeys.length + 1 entries, blended at each key. */
-  focusKeys?: number[];
-  focusSections?: Focus[];
+  keys: CameraKey[];
+  /** A gentle handheld float. */
+  handheld?: boolean;
 }
 
 export interface ShotClip extends ClipBase {
@@ -584,6 +508,8 @@ export interface Project {
   environments: Environment[];
   timeline: Timeline;
   render: RenderSettings;
+  /** How characters are drawn: colour-coded blocks (default) or their rigged / generated models. */
+  bodies?: "blocks" | "rigged";
   /** Built-in samples only: replaced when the app ships a newer version. */
   sampleVersion?: number;
 }

@@ -32,7 +32,7 @@ import { Chip, Segmented } from "@/components/ui/chip";
 import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api, uploadFile } from "@/lib/api";
-import { CAMERA_PRESETS } from "@/lib/camera";
+import { CAMERA_COLOR, shotLabel } from "@/lib/camera";
 import { buildSegments, collectSegment, compilePrompt, segmentReferences, shotsInRange, type PromptRef } from "@/lib/render";
 import { promptPack } from "@/lib/prompt-pack";
 import { aspectRatio } from "@/lib/scene-state";
@@ -451,8 +451,8 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
               </div>
               <div className="flex flex-wrap gap-1">
                 {shotsInRange(project, seg.start, seg.end).map((sh) => (
-                  <span key={sh.id} className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white" style={{ background: CAMERA_PRESETS[sh.params.camera].color }}>
-                    {sh.shotId} {CAMERA_PRESETS[sh.params.camera].short}
+                  <span key={sh.id} className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white" style={{ background: CAMERA_COLOR }}>
+                    {sh.shotId} {shotLabel(sh.params)}
                   </span>
                 ))}
               </div>

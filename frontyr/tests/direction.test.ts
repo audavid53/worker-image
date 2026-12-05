@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { labShortProject } from "@/lib/samples";
 import { collectSegment, compilePrompt, movementWords, nearestSetPicture, perspectiveWords, segmentReferences, shotCameraAt } from "@/lib/render";
-import { holdPoint, subjectAt } from "@/lib/scene-state";
+import { holdPoint, subjectAt, trackOf } from "@/lib/scene-state";
 import { solveCamera } from "@/lib/camera";
 import { MOTION_INFO, POSE_INFO } from "@/lib/motions";
 import { ACTION_MOTIONS, POSES, type ShotClip } from "@/lib/types";
@@ -69,20 +69,19 @@ describe("rebuilt Lab short sample", () => {
 });
 
 describe("direction helpers", () => {
-  it("spaces preset camera moves with the shot's spacing keys", () => {
+  it("holds, pushes and holds on the Lab short's S04 keys", () => {
     const p = labShortProject();
-    const s09 = shots(p)[8];
-    // Free camera, snap: most of the pull-back is done early.
-    const lookup = () => undefined;
-    const start = solveCamera(s09.params, lookup, 0, 9 / 16)!;
-    const early = solveCamera(s09.params, lookup, 0.15, 9 / 16)!;
-    const end = solveCamera(s09.params, lookup, 1, 9 / 16)!;
-    expect((early.position[2] - start.position[2]) / (end.position[2] - start.position[2])).toBeGreaterThan(0.5);
     const s04 = shots(p)[3];
-    const pr = (u: number) => solveCamera(s04.params, (id) => subjectAt(p, id, s04.start), u, 9 / 16)!.position[2];
-    // Holds for the first 44% (slow drift), pushes, then holds.
-    expect(Math.abs(pr(0.3) - pr(0))).toBeLessThan(Math.abs(pr(0.79) - pr(0.44)));
-    expect(pr(1)).toBeCloseTo(pr(0.85), 1);
+    const track = trackOf(p);
+    const at = (u: number) => s04.start + u * (s04.end - s04.start);
+    const d = (u: number) => {
+      const c = solveCamera(s04, track, at(u), 9 / 16)!;
+      return Math.hypot(c.position[0] - c.target[0], c.position[2] - c.target[2]);
+    };
+    // Holds wide until 44%, pushes in to medium by 79%, then holds.
+    expect(Math.abs(d(0.3) - d(0))).toBeLessThan(0.05);
+    expect(d(0.79)).toBeLessThan(d(0.44) * 0.8);
+    expect(d(0.99)).toBeCloseTo(d(0.85), 1);
   });
 
   it("puts a held prop in the holder's right hand on the correct side", () => {

@@ -37,8 +37,13 @@ and the Orange Scientist's orange pixels every 2 frames.
 
 ## Shot list (measured cuts)
 
-Times are seconds at 30 fps. "Frontyr" is how the shot is set up today. **Bold** marks what
-Frontyr cannot express yet.
+Times are seconds at 30 fps. "Frontyr" is how the shot was set up in the six-camera system
+(C1–C6) that this breakdown was written for. **Bold** marks what Frontyr could not express then.
+
+> **Since the camera-keys rewrite** (see `reference-oner-blockout.md`), every row is a list of keys
+> of *where · height · size* on a subject: C1/C2/C3 are a wide/medium/close key, C5 over a shoulder
+> is a *back* key on the anchor that *looks at* the other subject, a move is two keys, and S14's
+> free camera is a key on the cart. The Lab Short sample (`lib/samples.ts`) is written that way.
 
 | Shot | Frames | Time | Set | What the camera does | Frontyr |
 | --- | --- | --- | --- | --- | --- |
@@ -110,9 +115,9 @@ Detailed (library motion clips), never the stiff in-between.
    it follows the hand bone (built once library clips exist). A hand-over is a split clip with a
    different holder. This covers the bow, the apple on the cap, the can, the device, the paddles,
    the ball, the flasks, the gadget and the cart.
-3. **Spacing on every camera move.** The same spacing lane the free camera has, on any shot whose
-   motion is not static. Today a preset move always eases in and out; S04, S05 and S09 need their
-   own curves.
+3. **Spacing on every camera move.** ~~The same spacing lane the free camera has~~ Superseded:
+   camera keys blend on a monotone spline, so a move's pace comes from where its keys sit in time
+   (two keys close together for a snap, as in S09; equal keys to hold).
 4. **Captions from dialogue at export.** Word by word, timed from the dialogue clips, coloured by
    speaker, with a toggle. No typing.
 5. **24 fps output option**, so motion lands on the same frames as the reference.

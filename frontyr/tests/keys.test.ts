@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { describePacing, EASES, EASE_IDS, ensureSections, insertKey, mergeTiming, motionAt, moveKey, removeKey, sectionIndex, speedAt, splitTiming, travel } from "@/lib/keys";
-import { pointOnPath, solveCamera, describeCamera } from "@/lib/camera";
+import { migrateCamera, migrateMotion, migratePose, migrateProject } from "@/lib/migrate";
 import { pointAlong, resolveHeights, subjectAt } from "@/lib/scene-state";
 import { labShortProject } from "@/lib/samples";
 import { crc32, zip } from "@/lib/zip";
@@ -78,20 +78,38 @@ describe("spacing presets", () => {
   });
 });
 
-describe("free camera (C6)", () => {
-  const base: CameraParams = { camera: "C6", focus: { subjectIds: ["a"], part: "full" }, size: "wide", angle: "front", height: "eye", frame: "center", motion: "static", motionAmount: 0.5 };
-  const look = (id: string) => (id === "a" ? { position: [0, 0, 0] as [number, number, number], height: 1.7, facing: 0 } : id === "b" ? { position: [4, 0, 0] as [number, number, number], height: 1.7, facing: 0 } : undefined);
+describe("project migration", () => {
+  it("turns the six-camera parameters into camera keys", () => {
+    const ots = migrateCamera({ camera: "C5", focus: { subjectIds: ["b"] }, anchorId: "a", shoulder: "left", size: "medium", angle: "front", height: "eye", motion: "static" });
+    expect(ots.keys).toEqual([{ at: 0, on: ["a"], look: ["b"], angle: "back", height: "eye", size: "medium", side: "left" }]);
+    const push = migrateCamera({ camera: "C1", focus: { subjectIds: ["a"] }, size: "wide", angle: "front-left", height: "low", motion: "dolly-in" });
+    expect(push.keys.map((k) => [k.at, k.size])).toEqual([
+      [0, "wide"],
+      [1, "medium"],
+    ]);
+    expect(push.keys[0].side).toBe("left");
+  });
 
-  it("flies its path and re-aims at each focus key", () => {
-    const p: CameraParams = { ...base, path: [{ x: 0, y: 2, z: 6 }, { x: 6, y: 2, z: 6 }], focusKeys: [0.5], focusSections: [base.focus, { subjectIds: ["b"], part: "full" }] };
-    const start = solveCamera(p, look, 0, 16 / 9)!;
-    const end = solveCamera(p, look, 1, 16 / 9)!;
-    expect(start.position).toEqual([0, 2, 6]);
-    expect(end.position[0]).toBeCloseTo(6);
-    expect(start.target[0]).toBeCloseTo(0);
-    expect(end.target[0]).toBeCloseTo(4);
-    expect(pointOnPath([{ x: 0, z: 0, y: 1 }, { x: 10, z: 0, y: 1 }], 0.3)).toEqual([3, 1, 0]);
-    expect(describeCamera(p, (id) => id.toUpperCase())).toMatch(/2-point path.*framing A.*then B/);
+  it("maps retired motions and poses to the short list", () => {
+    expect(migrateMotion("gesture")).toBe("talk");
+    expect(migrateMotion("walk")).toBe("walk");
+    expect(migratePose("sit-reach")).toBe("sit");
+    expect(migratePose("nonsense")).toBe("stand");
+  });
+
+  it("migrates a stored project in place and leaves a current one alone", () => {
+    const p = labShortProject();
+    const old = structuredClone(p);
+    const shot = old.timeline.clips.find((c) => c.kind === "shot")!;
+    (shot as unknown as { params: unknown }).params = { camera: "C2", focus: { subjectIds: ["ethan"], part: "upper" }, size: "close", angle: "back", height: "high", motion: "static" };
+    const a = old.timeline.clips.find((c) => c.kind === "action")! as ActionClip;
+    (a as unknown as { motion: string }).motion = "shrug";
+    migrateProject(old);
+    expect((shot as { params: CameraParams }).params.keys[0]).toMatchObject({ on: ["ethan"], angle: "back", height: "high", size: "close" });
+    expect(a.motion).toBe("talk");
+    const again = structuredClone(p);
+    migrateProject(again);
+    expect(again.timeline.clips).toEqual(p.timeline.clips);
   });
 });
 

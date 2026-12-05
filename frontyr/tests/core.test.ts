@@ -1,67 +1,95 @@
 import { describe, expect, it } from "vitest";
-import { CAMERA_PRESETS, clampSize, describeCamera, defaultParams, paramsForCamera, solveCamera, type SubjectLookup } from "@/lib/camera";
+import { addKey, cameraTags, describeCamera, defaultKey, defaultParams, keyIndexAt, pchip, shotLabel, solveCamera, splitKeys, type ShotLike, type SubjectLookup } from "@/lib/camera";
 import { buildSegments, compilePrompt, collectSegment } from "@/lib/render";
 import { labShortProject, offlineDraft } from "@/lib/samples";
 import { buildTimeline } from "@/lib/build-timeline";
 import { pointAlong, subjectAt } from "@/lib/scene-state";
+import type { CameraKey } from "@/lib/types";
 
 const one: SubjectLookup = (id) => (id === "a" ? { position: [0, 0, 0], height: 1.8, facing: 0 } : id === "b" ? { position: [2, 0, 0], height: 1.6, facing: -90 } : undefined);
+const still = () => one;
 const dist = (p: number[], q: number[]) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+const shot = (...keys: CameraKey[]): ShotLike => ({ start: 0, end: 10, params: { keys } });
+const key = (at: number, extra: Partial<CameraKey> = {}) => ({ ...defaultKey(["a"], extra), at });
 
-describe("camera solver", () => {
-  it("places a front orbit camera on +z, looking at the subject", () => {
-    const cam = solveCamera(defaultParams("C2", { subjectIds: ["a"], part: "upper" }), one, 0, 16 / 9)!;
-    expect(cam.position[2]).toBeGreaterThan(0.5);
-    expect(Math.abs(cam.position[0])).toBeGreaterThan(0.1); // C2 default is three-quarter
-    expect(cam.target[1]).toBeCloseTo(1.8 * 0.74, 1);
+describe("camera keys", () => {
+  it("places a front key in front of the subject, aimed at it", () => {
+    const cam = solveCamera(shot(key(0, { angle: "front", size: "medium" })), still, 0, 16 / 9)!;
+    expect(cam.position[2]).toBeGreaterThan(1); // facing +z: front is +z
+    expect(Math.abs(cam.position[0])).toBeGreaterThan(0.1); // a little off axis, as a real camera is
+    expect(cam.target[1]).toBeCloseTo(1.8 * 0.62, 1);
   });
 
-  it("tighter shot sizes sit closer to the focus", () => {
-    const wide = solveCamera({ ...defaultParams("C1", { subjectIds: ["a"], part: "full" }), size: "wide" }, one, 0, 1)!;
-    const close = solveCamera({ ...defaultParams("C3", { subjectIds: ["a"], part: "face" }), angle: "front" }, one, 0, 1)!;
-    expect(dist(close.position, close.target)).toBeLessThan(dist(wide.position, wide.target));
+  it("puts back behind and side to one side, on the subject's left or right", () => {
+    const back = solveCamera(shot(key(0, { angle: "back" })), still, 0, 1)!;
+    expect(back.position[2]).toBeLessThan(-1);
+    const left = solveCamera(shot(key(0, { angle: "side", side: "left" })), still, 0, 1)!;
+    const right = solveCamera(shot(key(0, { angle: "side", side: "right" })), still, 0, 1)!;
+    expect(left.position[0]).toBeGreaterThan(1); // facing +z, the subject's left is +x
+    expect(right.position[0]).toBeLessThan(-1);
   });
 
-  it("dolly-in moves closer over the shot", () => {
-    const p = { ...defaultParams("C1", { subjectIds: ["a"], part: "full" }), motion: "dolly-in" as const, motionAmount: 1 };
-    const s = solveCamera(p, one, 0, 1)!;
-    const e = solveCamera(p, one, 1, 1)!;
-    expect(dist(e.position, e.target)).toBeLessThan(dist(s.position, s.target) * 0.6);
+  it("tighter sizes sit closer; high looks down, low looks up", () => {
+    const d = (size: CameraKey["size"]) => { const c = solveCamera(shot(key(0, { size })), still, 0, 1)!; return dist(c.position, c.target); };
+    expect(d("close")).toBeLessThan(d("medium"));
+    expect(d("medium")).toBeLessThan(d("wide"));
+    const high = solveCamera(shot(key(0, { height: "high" })), still, 0, 1)!;
+    const low = solveCamera(shot(key(0, { height: "low" })), still, 0, 1)!;
+    expect(high.position[1]).toBeGreaterThan(high.target[1]);
+    expect(low.position[1]).toBeLessThan(low.target[1]);
   });
 
-  it("endFocus re-aims from one subject to another", () => {
-    const p = { ...defaultParams("C1", { subjectIds: ["a"], part: "full" }), endFocus: { subjectIds: ["b"], part: "full" as const } };
-    const e = solveCamera(p, one, 1, 1)!;
-    expect(e.target[0]).toBeCloseTo(2, 0);
+  it("blends between keys: wide → close is a push in, front → side an orbit", () => {
+    const push = shot(key(0, { size: "wide" }), key(1, { size: "close" }));
+    const d = (t: number) => { const c = solveCamera(push, still, t, 1)!; return dist(c.position, c.target); };
+    expect(d(5)).toBeLessThan(d(0));
+    expect(d(10)).toBeLessThan(d(5));
+    const orbit = shot(key(0, { angle: "front", side: "left" }), key(1, { angle: "side", side: "left" }));
+    const az = (t: number) => { const c = solveCamera(orbit, still, t, 1)!; return Math.atan2(c.position[0], c.position[2]); };
+    expect(az(0)).toBeLessThan(az(5));
+    expect(az(5)).toBeLessThan(az(10));
   });
 
-  it("POV sits at the anchor's eyes", () => {
-    const p = { ...defaultParams("C4", { subjectIds: ["b"], part: "face" }), anchorId: "a" };
-    const c = solveCamera(p, one, 0, 1)!;
-    expect(c.position[1]).toBeCloseTo(1.8 * 0.92, 1);
-    expect(Math.abs(c.position[0])).toBeLessThan(0.2);
+  it("rides with a moving subject (a follow)", () => {
+    const moving = (t: number): SubjectLookup => (id) => (id === "a" ? { position: [0, 0, t * 4], height: 1.7, facing: 0 } : undefined);
+    const s = shot(key(0, { angle: "back" }));
+    const c0 = solveCamera(s, moving, 0, 1)!;
+    const c5 = solveCamera(s, moving, 5, 1)!;
+    expect(c5.position[2] - c0.position[2]).toBeCloseTo(20, 0);
   });
 
-  it("OTS sits behind the anchor, on the chosen shoulder", () => {
-    const p = { ...defaultParams("C5", { subjectIds: ["b"], part: "upper" }, "a"), shoulder: "right" as const };
-    const c = solveCamera(p, one, 0, 1)!;
-    expect(c.position[0]).toBeLessThan(0); // behind a (a→b is +x)
-    const l = solveCamera({ ...p, shoulder: "left" }, one, 0, 1)!;
-    expect(Math.sign(c.position[2])).not.toBe(Math.sign(l.position[2]));
+  it("re-aims at a key's look-at subject (over the shoulder)", () => {
+    const c = solveCamera(shot(key(0, { angle: "back", look: ["b"] })), still, 0, 1)!;
+    expect(c.target[0]).toBeCloseTo(2, 0);
   });
 
-  it("keeps sizes inside each camera's allowed range", () => {
-    expect(clampSize("C1", "close")).toBe("full");
-    expect(clampSize("C3", "wide")).toBe("medium-close");
-    expect(CAMERA_PRESETS.C4.sizes).toHaveLength(0);
-    expect(paramsForCamera("C3", defaultParams("C1", { subjectIds: ["a"], part: "full" })).size).toBe("close");
+  it("pchip passes through its points without overshoot", () => {
+    const xs = [0, 0.5, 1];
+    const ys = [0, 1, 1];
+    expect(pchip(xs, ys, 0.5)).toBeCloseTo(1);
+    for (let x = 0; x <= 1; x += 0.05) expect(pchip(xs, ys, x)).toBeLessThanOrEqual(1 + 1e-9);
+    expect(pchip(xs, ys, 0.75)).toBeCloseTo(1);
   });
 
-  it("describes a shot in plain words", () => {
-    const text = describeCamera({ ...defaultParams("C1", { subjectIds: ["a", "b"], part: "full" }), motion: "dolly-in", endFocus: { subjectIds: ["a"], part: "upper" } }, (id) => id.toUpperCase());
-    expect(text).toMatch(/wide shot of A and B/);
-    expect(text).toMatch(/dollies in/);
-    expect(text).toMatch(/ending on A/);
+  it("adds, finds and splits keys", () => {
+    const params = defaultParams(["a"], { size: "wide" });
+    const i = addKey(params, 0.5, { size: "close" });
+    expect(i).toBe(1);
+    expect(keyIndexAt(params, 0.4)).toBe(0);
+    expect(keyIndexAt(params, 0.6)).toBe(1);
+    const [head, rest] = splitKeys(params, 0.25);
+    expect(head.keys).toHaveLength(1);
+    expect(rest.keys.map((k) => Math.round(k.at * 1000) / 1000)).toEqual([0, 0.333]);
+    expect(shotLabel(params)).toBe("Oner · 2 keys");
+    expect(shotLabel(defaultParams(["a"], { angle: "back" }))).toBe("Back · Medium");
+  });
+
+  it("describes a oner in plain words", () => {
+    const s = { start: 0, end: 10, params: { keys: [key(0, { angle: "back", size: "medium" }), key(0.5, { angle: "front", size: "close" })] } };
+    const text = describeCamera(s, (id) => id.toUpperCase());
+    expect(text).toMatch(/One continuous take/);
+    expect(text).toMatch(/A/);
+    expect(cameraTags(s)).toMatch(/\[/);
   });
 });
 
@@ -113,7 +141,7 @@ describe("timeline + render", () => {
     const data = collectSegment(p, first);
     expect(data.characters.map((c) => c.name)).toContain("Ethan");
     const prompt = compilePrompt(p, first, "generic");
-    expect(prompt).toMatch(/CAMERA: C1 Wide/);
+    expect(prompt).toMatch(/CAMERA: Single shot, 24 mm wide lens\. It opens on a wide shot of Chase and Orange Scientist/);
     expect(prompt).toMatch(/And three!/);
     expect(prompt).toMatch(/BLOCKING:/);
     const veo = compilePrompt(p, first, "veo");

@@ -1,6 +1,6 @@
 // Seed content: the "Lab Short" reference (the whole film, rebuilt from the measured breakdown) and an offline generator
 // used when no OPENAI_API_KEY is configured, so every stage can be exercised without spending credits.
-import { CAMERA_PRESETS, defaultParams } from "./camera";
+import { shotLabel } from "./camera";
 import type {
   ActionClip,
   Aspect,
@@ -9,7 +9,7 @@ import type {
   Character,
   Clip,
   Environment,
-  Focus,
+  CameraKey,
   Look,
   Mark,
   Project,
@@ -29,8 +29,12 @@ export const CHARACTER_COLORS = ["#7ab82b", "#3ba7f5", "#ff9f1c", "#8b6cf6", "#f
 export const BEAT_COLORS = ["#8b6cf6", "#3ba7f5", "#ff7a59", "#16b8a6", "#f25ca2", "#ffb020", "#7ab82b"];
 
 const F = (frame: number) => Math.round((frame / 30) * 100) / 100;
+/** A camera key: on whom, where, height, size (see lib/camera.ts). */
+export const k = (on: string[], angle: CameraKey["angle"], height: CameraKey["height"], size: CameraKey["size"], extra: Partial<CameraKey> = {}): CameraKey => ({ at: 0, on, angle, height, size, ...extra });
+/** A shot's camera from its keys. */
+export const cam = (...keys: CameraKey[]): CameraParams => ({ keys });
 
-const obj = (id: string, name: string, shape: SceneObject["shape"], position: [number, number, number], scale: [number, number, number], color: string, extra: Partial<SceneObject> = {}): SceneObject => ({
+export const obj = (id: string, name: string, shape: SceneObject["shape"], position: [number, number, number], scale: [number, number, number], color: string, extra: Partial<SceneObject> = {}): SceneObject => ({
   id,
   name,
   shape,
@@ -47,7 +51,7 @@ const obj = (id: string, name: string, shape: SceneObject["shape"], position: [n
 // camera each was taken from. Frame numbers are the reference video's (30 fps).
 
 /** Bump when the sample changes: stored copies of an older sample are replaced on open. */
-export const LAB_SAMPLE_VERSION = 10;
+export const LAB_SAMPLE_VERSION = 11;
 
 const IMG = "/samples/lab";
 
@@ -481,7 +485,7 @@ function labStyle(): StyleCard {
 }
 
 /* Timeline authoring helpers (frames → seconds). */
-type Act = Omit<ActionClip, "id" | "kind" | "trackId" | "subjectId" | "start" | "end" | "sound" | "pathNote" | "motionNote" | "path"> & Partial<Pick<ActionClip, "sound" | "pathNote" | "motionNote" | "path">>;
+export type Act = Omit<ActionClip, "id" | "kind" | "trackId" | "subjectId" | "start" | "end" | "sound" | "pathNote" | "motionNote" | "path"> & Partial<Pick<ActionClip, "sound" | "pathNote" | "motionNote" | "path">>;
 
 export function labShortProject(): Project {
   const characters = labCharacters();
@@ -508,8 +512,8 @@ export function labShortProject(): Project {
   const sfx = (f0: number, f1: number, text: string) => clips.push({ id: nid("fx"), kind: "sfx", trackId: "t-sfx", start: F(f0), end: F(f1 + 1), label: text.slice(0, 40), text });
   let shotNo = 0;
   const shot = (f0: number, f1: number, params: CameraParams, look?: ShotClip["look"]) =>
-    clips.push({ id: nid("s"), kind: "shot", trackId: "t-cam", start: F(f0), end: F(f1 + 1), label: CAMERA_PRESETS[params.camera].name, shotId: `S${String(++shotNo).padStart(2, "0")}`, params, ...(look ? { look } : {}) });
-  const cam = (camera: CameraParams["camera"], ids: string[], part: Focus["part"], extra: Partial<CameraParams> = {}, anchorId?: string): CameraParams => ({ ...defaultParams(camera, { subjectIds: ids, part }, anchorId), ...extra });
+    clips.push({ id: nid("s"), kind: "shot", trackId: "t-cam", start: F(f0), end: F(f1 + 1), label: shotLabel(params), shotId: `S${String(++shotNo).padStart(2, "0")}`, params, ...(look ? { look } : {}) });
+  const TRIO = ["ethan", "chase", "orange"];
   const pace = (keys: number[], speeds: number[], eases: string[]): SpeedTiming => ({ keys, speeds, eases });
 
   // Dialogue and scene clips straight from the script.
@@ -527,12 +531,12 @@ export function labShortProject(): Project {
 
   /* 1 · Hook — Lab Floor (S01–S04) */
   act("chase", 0, 264, { label: "Balances the apple on his cap", motion: "idle", pose: "stand" });
-  act("orange", 0, 88, { label: "Aims the bow at the apple", motion: "aim", pose: "aim" });
+  act("orange", 0, 88, { label: "Aims the bow at the apple", motion: "point", pose: "point" });
   hold("bow", 0, 175, "Drawn, then lowered", { id: "orange", at: "left-hand" });
   hold("apple", 0, 88, "Balanced on Chase's cap", { id: "chase", at: "on-top" });
   act("ethan", 45, 88, {
     label: "Sprints in and plants between them",
-    motion: "plant",
+    motion: "run",
     pose: "arms-out",
     path: [
       { x: -1.9, z: 0.9 },
@@ -544,7 +548,7 @@ export function labShortProject(): Project {
     motionNote: "Arrives at full speed and skids to a stop, settling back a touch (measured: most of the distance early)",
     timing: pace([], [1], ["snap"]),
   });
-  act("ethan", 89, 175, { label: "Turns between them, gesturing", motion: "gesture", pose: "stand", facing: 0 });
+  act("ethan", 89, 175, { label: "Turns between them, gesturing", motion: "talk", pose: "stand", facing: 0 });
   act("orange", 89, 175, { label: "Starts to lower his bow", motion: "idle", pose: "stand" });
   act("apple", 89, 224, {
     label: "Drops off the cap and rolls to camera",
@@ -558,64 +562,41 @@ export function labShortProject(): Project {
     sound: "A light tap on tile, then a soft roll",
     timing: pace([], [1], ["ease-out"]),
   });
-  act("orange", 176, 264, { label: "Hesitates, hand to his head", motion: "shrug", pose: "hand-to-head" });
+  act("orange", 176, 264, { label: "Hesitates, hand to his head", motion: "talk", pose: "hands-up" });
   act("ethan", 176, 264, { label: "Answers, turns to Chase", motion: "turn", pose: "stand", facing: -90 });
-  act("chase", 265, 339, { label: "Hand on hip, waves Ethan off", motion: "gesture", pose: "hand-on-hip", facing: 90 });
+  act("chase", 265, 339, { label: "Hand on hip, waves Ethan off", motion: "talk", pose: "stand", facing: 90 });
   act("ethan", 340, 424, { label: "Opens his hands, gestures between them", motion: "talk", pose: "stand", facing: -90 });
-  act("ethan", 425, 507, { label: "Spreads his arms and gathers them in", motion: "gather", pose: "arms-out", facing: 0 });
+  act("ethan", 425, 507, { label: "Spreads his arms and gathers them in", motion: "talk", pose: "arms-out", facing: 0 });
   act("chase", 425, 507, { label: "Gets drawn into the huddle", motion: "walk", pose: "stand", path: [{ x: -0.55, z: 0.3 }], facing: 30 });
   act("orange", 425, 507, { label: "Gets drawn into the huddle", motion: "walk", pose: "stand", path: [{ x: 0.55, z: 0.3 }], facing: -30 });
-  act("chase", 508, 594, { label: "Leans back, throws up a hand", motion: "protest", pose: "stand" });
-  act("orange", 508, 594, { label: "Slumps, mouth open", motion: "slump", pose: "slump" });
+  act("chase", 508, 594, { label: "Leans back, throws up a hand", motion: "talk", pose: "stand" });
+  act("orange", 508, 594, { label: "Slumps, mouth open", motion: "idle", pose: "stand" });
   act("ethan", 508, 594, { label: "Grins and announces the montage", motion: "point", pose: "point" });
-  shot(0, 264, cam("C1", ["chase", "orange"], "full", { size: "wide", height: "low", lens: 20 }));
-  shot(265, 339, cam("C5", ["chase"], "upper", { shoulder: "right", height: "low" }, "ethan"));
-  shot(340, 424, cam("C5", ["ethan"], "upper", { shoulder: "left", height: "low" }, "chase"));
-  shot(
-    425,
-    594,
-    cam("C1", ["ethan", "chase", "orange"], "full", {
-      size: "wide",
-      height: "low",
-      lens: 20,
-      motion: "dolly-in",
-      motionAmount: 0.85,
-      endFocus: { subjectIds: ["ethan", "chase", "orange"], part: "upper" },
-      // Measured: a slow drift to 44%, the push between 44% and 79%, then it holds.
-      timing: pace([0.44, 0.79], [0.3, 1, 0], ["linear", "smooth", "linear"]),
-    }),
-  );
+  shot(0, 264, cam(k(["chase", "orange"], "front", "low", "wide")));
+  shot(265, 339, cam(k(["ethan"], "back", "low", "medium", { look: ["chase"], side: "right" })));
+  shot(340, 424, cam(k(["chase"], "back", "low", "medium", { look: ["ethan"], side: "left" })));
+  // Measured: a slow drift to 44%, the push between 44% and 79%, then it holds.
+  shot(425, 594, cam(k(TRIO, "front", "low", "wide"), k(TRIO, "front", "low", "wide", { at: 0.44 }), k(TRIO, "front", "low", "medium", { at: 0.79 })));
 
   /* 2 · Montage — Workbench (S05) */
-  act("orange", 595, 639, { label: "Lifts the can, happy noises", motion: "gesture", pose: "sit" });
+  act("orange", 595, 639, { label: "Lifts the can, happy noises", motion: "talk", pose: "sit" });
   hold("can", 595, 639, "In the Orange Scientist's hand", { id: "orange", at: "right-hand" });
-  act("ethan", 640, 687, { label: "Reaches in and takes the can; sets down a pale blue bottle", motion: "take", pose: "stand", facing: -150 });
+  act("ethan", 640, 687, { label: "Reaches in and takes the can; sets down a pale blue bottle", motion: "reach", pose: "stand", facing: -150 });
   hold("can", 640, 753, "Confiscated", { id: "ethan", at: "right-hand" });
-  act("orange", 640, 687, { label: "Reaches after it, then sags", motion: "reach", pose: "sit-reach", motionKeys: [0.5], sections: [{ motion: "reach", pose: "sit-reach" }, { motion: "slump", pose: "sit" }] });
+  act("orange", 640, 687, { label: "Reaches after it, then sags", motion: "reach", pose: "sit", motionKeys: [0.5], sections: [{ motion: "reach", pose: "sit" }, { motion: "idle", pose: "sit" }] });
   act("ethan", 688, 716, { label: "Slides along the counter to Chase", motion: "walk", pose: "stand", path: [{ x: -0.2, z: 0.6 }], facing: -150, timing: pace([], [1], ["smooth"]) });
-  act("chase", 595, 716, { label: "Plays the handheld device", motion: "type", pose: "sit" });
+  act("chase", 595, 716, { label: "Plays the handheld device", motion: "sit", pose: "sit" });
   hold("device", 595, 716, "In Chase's hands", { id: "chase", at: "both-hands" });
-  act("ethan", 717, 753, { label: "Leans in and takes the device", motion: "take", pose: "stand", facing: -150 });
+  act("ethan", 717, 753, { label: "Leans in and takes the device", motion: "reach", pose: "stand", facing: -150 });
   hold("device", 717, 753, "Confiscated", { id: "ethan", at: "left-hand" });
-  act("chase", 717, 753, { label: "Reaches after him, sinks back", motion: "reach", pose: "sit-reach", motionKeys: [0.5], sections: [{ motion: "reach", pose: "sit-reach" }, { motion: "slump", pose: "sit" }] });
-  shot(
-    595,
-    753,
-    cam("C2", ["orange"], "upper", {
-      size: "medium",
-      height: "low",
-      motion: "truck-left",
-      motionAmount: 0.55,
-      endFocus: { subjectIds: ["chase"], part: "upper" },
-      timing: pace([0.58, 0.77], [0, 1, 0], ["linear", "smooth", "linear"]),
-    }),
-  );
+  act("chase", 717, 753, { label: "Reaches after him, sinks back", motion: "reach", pose: "sit", motionKeys: [0.5], sections: [{ motion: "reach", pose: "sit" }, { motion: "idle", pose: "sit" }] });
+  shot(595, 753, cam(k(["orange"], "front", "low", "medium"), k(["orange"], "front", "low", "medium", { at: 0.58 }), k(["chase"], "front", "low", "medium", { at: 0.77 })));
 
   /* 3 · Montage — Timeout Shelf (S06) */
   hold("ts-device", 754, 768, "Slid onto the top shelf", { id: "ethan", at: "right-hand" });
-  act("ethan", 754, 772, { label: "Slides the device onto the shelf", motion: "place", pose: "stand", facing: -150 });
+  act("ethan", 754, 772, { label: "Slides the device onto the shelf", motion: "reach", pose: "stand", facing: -150 });
   act("lock", 773, 808, { label: "Red lock grid lights up: TIMEOUT SHELF", motion: "idle", pose: "stand", sound: "A digital lock chirp and hum" });
-  shot(754, 808, cam("C2", ["ts-cab"], "full", { size: "medium", height: "eye", motion: "dolly-out", motionAmount: 0.6, timing: pace([0.35], [0, 1], ["linear", "ease-out"]) }));
+  shot(754, 808, cam(k(["ts-cab"], "front", "eye", "medium"), k(["ts-cab"], "front", "eye", "medium", { at: 0.35 }), k(["ts-cab"], "front", "eye", "wide", { at: 1 })));
 
   /* 4 · Escalation — Table tennis (S07–S11) */
   for (const [o, who] of [
@@ -624,9 +605,9 @@ export function labShortProject(): Project {
     ["paddle-f", "fridgebot"],
   ] as const)
     hold(o, 809, 1019, "Paddle in hand", { id: who, at: "right-hand" });
-  act("orange", 809, 894, { label: "Calls out, mid-rally", motion: "swing", pose: "ready" });
-  act("chase", 809, 894, { label: "Plays, paddle raised", motion: "swing", pose: "ready" });
-  act("fridgebot", 809, 894, { label: "Returns the ball", motion: "swing", pose: "ready" });
+  act("orange", 809, 894, { label: "Calls out, mid-rally", motion: "reach", pose: "crouch" });
+  act("chase", 809, 894, { label: "Plays, paddle raised", motion: "reach", pose: "crouch" });
+  act("fridgebot", 809, 894, { label: "Returns the ball", motion: "reach", pose: "crouch" });
   act("ball", 809, 875, {
     label: "Bounces across the table",
     motion: "idle",
@@ -642,35 +623,24 @@ export function labShortProject(): Project {
   });
   act("ethan", 860, 875, { label: "Darts in to the net", motion: "run", pose: "stand", path: [{ x: 0, z: 1.05 }], facing: 0, timing: pace([], [1], ["snap"]) });
   hold("ball", 876, 1019, "Caught", { id: "ethan", at: "right-hand" });
-  act("ethan", 876, 894, { label: "Snaps a hand out and catches the ball", motion: "catch", pose: "stand" });
+  act("ethan", 876, 894, { label: "Snaps a hand out and catches the ball", motion: "reach", pose: "stand" });
   act("ethan", 895, 934, { label: "Holds the ball out, the game stops", motion: "idle", pose: "reach" });
-  act("ethan", 935, 1019, { label: "Hand on hip, looks across at the robot", motion: "idle", pose: "hand-on-hip", facing: 90 });
+  act("ethan", 935, 1019, { label: "Hand on hip, looks across at the robot", motion: "idle", pose: "stand", facing: 90 });
   act("chase", 895, 1019, { label: "Freezes mid-rally", motion: "idle", pose: "stand" });
   act("orange", 895, 1019, { label: "Freezes mid-rally", motion: "idle", pose: "stand" });
   act("fridgebot", 895, 1019, { label: "Stares back, eye glowing", motion: "idle", pose: "stand" });
-  shot(809, 875, cam("C1", ["chase", "orange"], "full", { size: "wide", height: "low", motion: "arc-left", motionAmount: 0.35, timing: pace([], [1], ["linear"]) }));
-  shot(876, 894, cam("C3", ["ethan"], "hands", { size: "extreme-close", height: "eye" }));
-  // A free camera so the pull-back ends on a centred master (Measured: 76% of the move lands in the first 10% of the shot).
-  shot(
-    895,
-    934,
-    cam("C6", ["ethan"], "upper", {
-      lens: 24,
-      path: [
-        { x: 0, y: 1.1, z: 2.3 },
-        { x: 0, y: 0.9, z: 7.2 },
-      ],
-      timing: pace([], [1], ["snap"]),
-    }),
-  );
-  shot(935, 972, cam("C5", ["ethan"], "upper", { shoulder: "right", height: "eye" }, "fridgebot"));
-  shot(973, 1019, cam("C5", ["fridgebot"], "upper", { shoulder: "left", height: "eye" }, "ethan"));
+  shot(809, 875, cam(k(["chase", "orange"], "front", "low", "wide", { side: "right" }), k(["chase", "orange"], "front", "low", "wide", { at: 1, side: "left" })));
+  shot(876, 894, cam(k(["ethan"], "front", "eye", "close")));
+  // The pull-back lands in the first tenth of the shot, on a centred master.
+  shot(895, 934, cam(k(["ethan"], "front", "eye", "medium"), k(["ethan", "chase", "orange", "fridgebot"], "front", "eye", "wide", { at: 0.1 })));
+  shot(935, 972, cam(k(["fridgebot"], "back", "eye", "medium", { look: ["ethan"], side: "right" })));
+  shot(973, 1019, cam(k(["ethan"], "back", "eye", "medium", { look: ["fridgebot"], side: "left" })));
 
   /* 5 · Escalation — Pool (S12) */
-  act("orange", 1020, 1058, { label: "Crouches on the board and springs", motion: "spring", pose: "crouch" });
+  act("orange", 1020, 1058, { label: "Crouches on the board and springs", motion: "jump", pose: "crouch" });
   act("orange", 1059, 1098, {
     label: "Sails over the pool, flailing",
-    motion: "flail",
+    motion: "fall",
     pose: "stand",
     path: [
       { x: 2.4, z: -1.4, y: 4.8 },
@@ -682,21 +652,12 @@ export function labShortProject(): Project {
     timing: pace([0.4], [1, 1], ["ease-out", "ease-in"]),
     sound: "Board twang, then a long cry",
   });
-  act("orange", 1099, 1142, { label: "Hits the tiles and lies sprawled", motion: "lie", pose: "lie", sound: "A flat slap on tile" });
+  act("orange", 1099, 1142, { label: "Hits the tiles and lies sprawled", motion: "idle", pose: "lie", sound: "A flat slap on tile" });
   act("ethan", 1020, 1142, { label: "Stands in the octagonal doorway", motion: "idle", pose: "stand" });
   shot(
     1020,
     1142,
-    cam("C6", ["orange", "ethan"], "full", {
-      lens: 24,
-      path: [
-        { x: 0, y: 1.6, z: 8.5 },
-        { x: 0, y: 1.45, z: 6.8 },
-      ],
-      // A quick push in over the first 6% of the shot, then it holds.
-      timing: pace([0.06], [1, 0], ["snap", "linear"]),
-    }),
-    {
+    cam(k(["orange", "ethan"], "front", "eye", "wide")),    {
       grade:
         "As he springs, glowing blocks trace an octagonal opening in the far wall with Ethan standing inside it; bright tiles spread out of it and build a floor and walls over the pool, and by the landing the pool deck has become a brown tiled chamber (as in the look picture).",
       refUrl: `${IMG}/tiled-chamber.webp`,
@@ -704,51 +665,51 @@ export function labShortProject(): Project {
   );
 
   /* 6 · Back to work — Workbench (S13) */
-  act("chase", 1143, 1203, { label: "Types on the laptop", motion: "type", pose: "sit" });
-  act("orange", 1143, 1299, { label: "Lifts and tilts the glowing glassware", motion: "tinker", pose: "stand" });
+  act("chase", 1143, 1203, { label: "Types on the laptop", motion: "sit", pose: "sit" });
+  act("orange", 1143, 1299, { label: "Lifts and tilts the glowing glassware", motion: "reach", pose: "stand" });
   hold("flask", 1143, 1445, "In the Orange Scientist's hands", { id: "orange", at: "both-hands" });
   act("chase", 1204, 1299, { label: "Looks up, gestures to himself", motion: "talk", pose: "sit" });
   act("orange", 1300, 1367, { label: "Turns to Chase and answers", motion: "talk", pose: "stand", facing: -60 });
   act("chase", 1300, 1445, { label: "Listens, unimpressed", motion: "idle", pose: "sit" });
-  act("ethan", 1300, 1367, { label: "Pushes the cart into view", motion: "push", pose: "stand", path: [{ x: 4.5, z: -1.6 }], facing: -90, timing: pace([], [1], ["ease-out"]) });
+  act("ethan", 1300, 1367, { label: "Pushes the cart into view", motion: "walk", pose: "stand", path: [{ x: 4.5, z: -1.6 }], facing: -90, timing: pace([], [1], ["ease-out"]) });
   act("cart", 1300, 1367, { label: "Rolls in behind the bench", motion: "idle", pose: "stand", path: [{ x: 3.6, z: -1.6 }], timing: pace([], [1], ["ease-out"]), sound: "Squeaky cart wheels" });
-  act("fridgebot", 1300, 1367, { label: "Rides in the boxes, claw sticking up", motion: "idle", pose: "slump", path: [{ x: 3.6, z: -1.6 }], timing: pace([], [1], ["ease-out"]) });
+  act("fridgebot", 1300, 1367, { label: "Rides in the boxes, claw sticking up", motion: "idle", pose: "stand", path: [{ x: 3.6, z: -1.6 }], timing: pace([], [1], ["ease-out"]) });
   act("ethan", 1368, 1445, { label: "Calls out and points", motion: "point", pose: "point", facing: -100 });
-  act("orange", 1368, 1445, { label: "Keeps handling the glassware", motion: "tinker", pose: "stand", facing: 0 });
+  act("orange", 1368, 1445, { label: "Keeps handling the glassware", motion: "reach", pose: "stand", facing: 0 });
   // Masters frame the workbench itself, so the camera stays square to the set whoever turns.
-  shot(1143, 1445, cam("C1", ["wb-counter"], "full", { size: "extreme-wide", height: "low", lens: 24 }));
+  shot(1143, 1445, cam(k(["wb-counter"], "front", "low", "wide")));
 
   /* 7 · Reveal and reversal — Workbench (S14–S18) */
-  act("chase", 1446, 1493, { label: "Turns, recoils, hands up", motion: "startle", pose: "hands-up", facing: 100 });
-  act("orange", 1446, 1493, { label: "Turns, recoils, hands up", motion: "startle", pose: "hands-up", facing: 105 });
-  act("fridgebot", 1446, 1679, { label: "Slumped in the boxes, delivers his lines", motion: "talk", pose: "slump" });
+  act("chase", 1446, 1493, { label: "Turns, recoils, hands up", motion: "idle", pose: "hands-up", facing: 100 });
+  act("orange", 1446, 1493, { label: "Turns, recoils, hands up", motion: "idle", pose: "hands-up", facing: 105 });
+  act("fridgebot", 1446, 1679, { label: "Slumped in the boxes, delivers his lines", motion: "talk", pose: "stand" });
   act("ethan", 1578, 1679, { label: "Spreads his hands and explains", motion: "talk", pose: "arms-out", facing: -100 });
   act("chase", 1494, 1728, { label: "Faces Ethan", motion: "idle", pose: "stand", facing: 100 });
   act("orange", 1494, 1728, { label: "Faces Ethan", motion: "idle", pose: "stand", facing: 105 });
   act("fridgebot", 1680, 1711, { label: "Raises a prong", motion: "point", pose: "point" });
-  act("ethan", 1712, 1728, { label: "Wags a scolding finger", motion: "wag", pose: "stand", facing: 75 });
-  shot(1446, 1493, cam("C5", ["chase", "orange"], "upper", { shoulder: "left", motion: "truck-left", motionAmount: 0.2 }, "fridgebot"));
-  shot(1494, 1577, cam("C2", ["fridgebot"], "upper", { size: "medium", height: "low" }));
-  shot(1578, 1632, cam("C1", ["wb-counter"], "full", { size: "extreme-wide", height: "low", lens: 24 }));
-  shot(1633, 1679, cam("C5", ["ethan"], "upper", { shoulder: "right", height: "low" }, "fridgebot"));
-  shot(1680, 1728, cam("C5", ["fridgebot"], "upper", { shoulder: "right" }, "ethan"));
+  act("ethan", 1712, 1728, { label: "Wags a scolding finger", motion: "point", pose: "stand", facing: 75 });
+  shot(1446, 1493, cam(k(["fridgebot"], "back", "eye", "medium", { look: ["chase", "orange"], side: "left" })));
+  shot(1494, 1577, cam(k(["fridgebot"], "front", "low", "medium")));
+  shot(1578, 1632, cam(k(["wb-counter"], "front", "low", "wide")));
+  shot(1633, 1679, cam(k(["fridgebot"], "back", "low", "medium", { look: ["ethan"], side: "right" })));
+  shot(1680, 1728, cam(k(["ethan"], "back", "eye", "medium", { look: ["fridgebot"], side: "right" })));
 
   /* 8 · Cliffhanger — Workbench, open aisle (S19) */
-  act("ethan", 1729, 1757, { label: "Wheels the cart out of frame", motion: "push", pose: "stand", path: [{ x: -5, z: 2.2 }], facing: -90, timing: pace([], [1], ["linear"]) });
+  act("ethan", 1729, 1757, { label: "Wheels the cart out of frame", motion: "walk", pose: "stand", path: [{ x: -5, z: 2.2 }], facing: -90, timing: pace([], [1], ["linear"]) });
   act("cart", 1729, 1757, { label: "Rolls out left", motion: "idle", pose: "stand", path: [{ x: -5.8, z: 2.2 }], timing: pace([], [1], ["linear"]) });
-  act("fridgebot", 1729, 1757, { label: "Carted off in the boxes", motion: "idle", pose: "slump", path: [{ x: -5.8, z: 2.2 }], timing: pace([], [1], ["linear"]) });
-  act("orange", 1758, 1786, { label: "Glances down, brings his hands together", motion: "tinker", pose: "stand" });
+  act("fridgebot", 1729, 1757, { label: "Carted off in the boxes", motion: "idle", pose: "stand", path: [{ x: -5.8, z: 2.2 }], timing: pace([], [1], ["linear"]) });
+  act("orange", 1758, 1786, { label: "Glances down, brings his hands together", motion: "reach", pose: "stand" });
   act("orange", 1787, 1848, { label: "Holds out the crackling gadget", motion: "reach", pose: "reach" });
   hold("gadget", 1758, 1902, "Glowing in the Orange Scientist's hand", { id: "orange", at: "right-hand" });
-  act("chase", 1787, 1902, { label: "Holds out a stopping hand", motion: "stop", pose: "stop-hand" });
+  act("chase", 1787, 1902, { label: "Holds out a stopping hand", motion: "point", pose: "point" });
   act("orange", 1849, 1902, { label: "Draws the gadget back to his chest", motion: "idle", pose: "stand" });
-  shot(1729, 1902, cam("C1", ["chase", "orange"], "full", { size: "wide", height: "low", lens: 22 }), {
+  shot(1729, 1902, cam(k(["chase", "orange"], "front", "low", "wide")), {
     grade: "From 59 s the gadget glows red-orange with flickering pink electric arcs, lighting his coat and the floor.",
   });
   sfx(1787, 1902, "Electric crackle and hum from the gadget");
 
   /* End card */
-  shot(1903, 1919, cam("C1", [], "full"));
+  shot(1903, 1919, cam(k([], "front", "eye", "wide")));
 
   // Beats: one per script beat (one set each), with the opening marks.
   const marks: Record<string, Record<string, Mark>> = {

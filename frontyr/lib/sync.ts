@@ -2,6 +2,7 @@
 // Cloud sync (only when Supabase is configured and the user signed in with Google).
 // Local IndexedDB is the source of truth while editing; changes are pushed with a debounce.
 import { api } from "./api";
+import { isSample } from "./sample-registry";
 import { useProjects } from "./store";
 import type { Project } from "./types";
 
@@ -20,7 +21,7 @@ export async function pullRemoteProjects() {
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 export function schedulePush(p: Project, delay = 2500) {
-  if (p.id === "sample-lab-short") return;
+  if (isSample(p.id)) return;
   clearTimeout(timers.get(p.id));
   timers.set(
     p.id,

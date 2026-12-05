@@ -9,7 +9,7 @@ import { toast } from "@/components/ui/toast";
 import { useProject, useProjects } from "@/lib/store";
 import { useMe } from "@/lib/use-me";
 import { schedulePush } from "@/lib/sync";
-import { LAB_SAMPLE_VERSION, labShortProject } from "@/lib/samples";
+import { isSample, refreshedSample } from "@/lib/sample-registry";
 import { PHASES, type PhaseId, type Project, type Timeline } from "@/lib/types";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/utils";
@@ -44,14 +44,15 @@ export function Workspace({ id }: { id: string }) {
   const [editorOpen, setEditorOpen] = useState(true);
 
   useEffect(() => {
-    if (hydrated && id === "sample-lab-short" && project?.sampleVersion !== LAB_SAMPLE_VERSION) put(labShortProject());
+    const fresh = hydrated ? refreshedSample(id, project) : undefined;
+    if (fresh) put(fresh);
   }, [hydrated, project, id, put]);
 
   useEffect(() => {
     if (project && me?.features.db && me.user && !me.user.guest) schedulePush(project);
   }, [project, me]);
 
-  if (!hydrated || (!project && id === "sample-lab-short")) return <PhaseLoading />;
+  if (!hydrated || (!project && isSample(id))) return <PhaseLoading />;
   if (!project)
     return (
       <div className="mx-auto grid min-h-dvh max-w-[520px] place-items-center p-6 text-center">

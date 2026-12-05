@@ -1,7 +1,7 @@
 // Phase 5: split the film into render segments (≤ 10/15/30 s, cut on shot boundaries) and compile
 // each segment's timeline data into a prompt for a chosen video model.
-import { CAMERA_PRESETS, describeCamera, solveCamera } from "./camera";
-import { beatAt, environmentForBeat, lookupAt, subjectName, aspectRatio, subjectsInBeat } from "./scene-state";
+import { cameraTags, describeCamera, solveCamera } from "./camera";
+import { beatAt, environmentForBeat, lookupAt, subjectAt, subjectName, aspectRatio, subjectsInBeat, trackOf } from "./scene-state";
 import type { ActionClip, Beat, DialogueClip, Environment, PlateCamera, Project, RenderSegment, ShotClip, SoundClip, VideoModel, Vec3 } from "./types";
 import { formatTime } from "./utils";
 import { describePacing, motionAt } from "./keys";
@@ -69,8 +69,7 @@ const norm = (a: Vec3): Vec3 => {
 export function blockingWords(project: Project, shot: ShotClip, t: number): string[] {
   const aspect = aspectRatio(project);
   const lookup = lookupAt(project, t);
-  const progress = (t - shot.start) / Math.max(0.01, shot.end - shot.start);
-  const cam = solveCamera(shot.params, lookup, progress, aspect, t);
+  const cam = solveCamera(shot, trackOf(project), t, aspect);
   if (!cam) return [];
   const fwd = norm(sub(cam.target, cam.position));
   const right = norm([-fwd[2], 0, fwd[0]]);
@@ -108,13 +107,11 @@ interface Screen {
   focusDist: number;
 }
 
-const progressIn = (shot: ShotClip, t: number) => (t - shot.start) / Math.max(0.01, shot.end - shot.start);
-
 /** Where a subject sits through a shot's camera at time t (undefined behind the camera). */
 export function screenOf(project: Project, shot: ShotClip, id: string, t: number): Screen | undefined {
   const aspect = aspectRatio(project);
   const lookup = lookupAt(project, t);
-  const cam = solveCamera(shot.params, lookup, progressIn(shot, t), aspect, t);
+  const cam = solveCamera(shot, trackOf(project), t, aspect);
   const s = lookup(id);
   if (!cam || !s) return undefined;
   const fwd = norm(sub(cam.target, cam.position));
@@ -237,7 +234,7 @@ export interface PromptRef {
 
 export function shotCameraAt(project: Project, shot: ShotClip | undefined, t: number) {
   if (!shot) return undefined;
-  return solveCamera(shot.params, lookupAt(project, t), progressIn(shot, t), aspectRatio(project), t);
+  return solveCamera(shot, trackOf(project), t, aspectRatio(project));
 }
 
 /** The set picture whose camera looks most like this shot's camera (front plate vs reverse angle). */
@@ -314,6 +311,8 @@ export interface SegmentData {
     from: number;
     to: number;
     camera: string;
+    /** MiniMax-style bracket commands for the camera's moves in this window. */
+    tags: string;
     /** On-screen size of the characters at the start of the shot. */
     framing: string;
     blocking: string[];
@@ -354,6 +353,17 @@ function actionText(a: ActionClip): string {
 
 const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number) => aStart < bEnd - EPS && aEnd > bStart + EPS;
 
+/** Does anyone the shot is on travel during [from, to]? (A camera riding with them is tracking.) */
+function travels(project: Project, shot: ShotClip, from: number, to: number): boolean {
+  const ids = new Set(shot.params.keys.flatMap((k) => k.on));
+  for (const id of ids) {
+    const a = subjectAt(project, id, from + 0.01);
+    const b = subjectAt(project, id, Math.max(from + 0.01, to - 0.01));
+    if (a && b && Math.hypot(a.position[0] - b.position[0], a.position[2] - b.position[2]) > 0.5) return true;
+  }
+  return false;
+}
+
 export function collectSegment(project: Project, segment: RenderSegment): SegmentData {
   const { start, end } = segment;
   const beat = project.timeline.beats.find((b) => b.id === segment.beatId) ?? beatAt(project, start);
@@ -381,8 +391,9 @@ export function collectSegment(project: Project, segment: RenderSegment): Segmen
       id: shot?.shotId ?? "—",
       from: from - start,
       to: to - start,
-      camera: shot ? describeCamera(shot.params, name) : "Camera: wide establishing view.",
-      framing: shot && shot.params.focus.part === "full" ? framingWords(project, shot, from + 0.01) : "",
+      camera: shot ? describeCamera(shot, name, from, to) : "Camera: wide establishing view.",
+      tags: shot ? cameraTags(shot, from, to, travels(project, shot, from, to)) : "[Static shot]",
+      framing: shot ? framingWords(project, shot, from + 0.01) : "",
       blocking: shot ? blockingWords(project, shot, from + 0.01) : [],
       movement: shot ? movementWords(project, shot, from, to) : [],
       holds: holdWords(project, from, to),
@@ -433,7 +444,7 @@ const REF_KIND: Record<PromptRef["kind"], string> = {
 };
 
 /** The reference pictures and the previz, named the way the studio writes them (@Image1, @Video1). */
-export function referenceLines(refs: PromptRef[], video: boolean, detailed: boolean): string[] {
+export function referenceLines(refs: PromptRef[], video: boolean, detailed: boolean, blocks = true): string[] {
   const out: string[] = [];
   if (refs.length) out.push(`References: ${refs.map((r, i) => `@Image${i + 1} is ${r.kind === "character" ? `${r.label}'s ${REF_KIND.character}` : r.kind === "set" ? `${REF_KIND.set} (${r.label})` : REF_KIND[r.kind]}`).join("; ")}.`);
   if (video)
@@ -442,8 +453,15 @@ export function referenceLines(refs: PromptRef[], video: boolean, detailed: bool
         ? "@Video1 is the 3D animatic of this shot: follow its camera, lens, framing, set layout, timing and body motion closely, and restyle it into the final look."
         : "@Video1 is the 3D block-out of this shot: copy its camera, lens, framing, set layout, where everyone stands and when they move. Its bodies are placeholders holding poses, so animate everyone naturally and expressively as described. Objects carried in hands are not shown in it; add them as described.",
     );
+  if (video && blocks) out.push(BLOCK_LEGEND);
   return out;
 }
+
+/** How to read the block-out: every placeholder is coded by side, so facing reads at a glance. */
+export const BLOCK_LEGEND =
+  "In the block-out, each character is two boxes, a body and a head, coded by side: red is their front, green their sides, black their back, and the cap on the head is their hair colour. Box cars are coded the same way: yellow bumper and white lights at the front, red lights at the back. Read who faces where from those colours, then replace every box with the real character, vehicle or prop described here, in full detail, and replace the grey set with the real location.";
+
+
 
 /** The extra per-shot lines every prompt style carries. */
 function shotExtras(s: SegmentData["shots"][number], baseLighting: string): string[] {
@@ -478,7 +496,8 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
   const env = d.environment;
   const refs = opts.refs ?? segmentReferences(project, segment);
   const video = opts.video ?? !!segment.previzUrl;
-  const refLines = opts.frame ? [FRAME_LINE] : referenceLines(refs, video, d.shots.every((s) => s.detailed));
+  const blocks = (project.bodies ?? "blocks") === "blocks";
+  const refLines = opts.frame ? [FRAME_LINE, ...(blocks ? [BLOCK_LEGEND] : [])] : referenceLines(refs, video, d.shots.every((s) => s.detailed), blocks);
   const baseLighting = env?.lighting ?? "";
   const lightLine = d.shots[0]?.look.lighting ? `Lighting: ${d.shots[0].look.lighting}.` : "";
 
@@ -522,30 +541,12 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
 
   if (model === "minimax") {
     // MiniMax (Hailuo) reads bracketed camera commands inline with the description.
-    const TAG: Record<string, string> = {
-      static: "[Static shot]",
-      "dolly-in": "[Push in]",
-      "dolly-out": "[Pull out]",
-      "truck-left": "[Truck left]",
-      "truck-right": "[Truck right]",
-      "pan-left": "[Pan left]",
-      "pan-right": "[Pan right]",
-      "tilt-up": "[Tilt up]",
-      "tilt-down": "[Tilt down]",
-      "crane-up": "[Pedestal up]",
-      "crane-down": "[Pedestal down]",
-      "arc-left": "[Truck left,Pan right]",
-      "arc-right": "[Truck right,Pan left]",
-      "dolly-zoom": "[Pull out,Zoom in]",
-      handheld: "[Shake]",
-    };
     const parts: string[] = [`${project.style.prompt} ${aspect}, ${dur}s.`];
     parts.push(...refLines);
     if (env) parts.push(`${env.name}: ${env.description} ${lightLine}`.trim());
     if (cast.length) parts.push(cast.join(" | "));
-    const shots = shotsInRange(project, segment.start, segment.end);
-    d.shots.forEach((s, i) => {
-      const tag = TAG[shots[i]?.params.motion ?? "static"] ?? "[Static shot]";
+    d.shots.forEach((s) => {
+      const tag = s.tags;
       const acts = s.actions.map((a) => `${a.who} ${lowerFirst(a.text.split("; path:")[0])}`).join("; ");
       const lines = s.dialogue.map((x) => `${x.who} (${x.delivery}) says "${x.text}"`).join(" ");
       const extra = [s.blocking.length ? `Blocking: ${s.blocking.join("; ")}.` : "", ...shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting)].filter(Boolean).join(" ");
@@ -595,8 +596,4 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
   if (d.ambience.length) out.push(`\nAMBIENCE: ${d.ambience.join("; ")}`);
   out.push(`AVOID: ${AVOID}`);
   return out.join("\n");
-}
-
-export function cameraColor(id: keyof typeof CAMERA_PRESETS) {
-  return CAMERA_PRESETS[id].color;
 }

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { FilmSlate, Flask, Plus, SignOut, Trash } from "@phosphor-icons/react";
+import { Cube, FilmSlate, Flask, Plus, SignOut, Trash } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
@@ -11,7 +11,7 @@ import { toast } from "@/components/ui/toast";
 import { useProjects } from "@/lib/store";
 import { useMe } from "@/lib/use-me";
 import { PaymentReturn } from "./top-up";
-import { LAB_SAMPLE_VERSION, labShortProject } from "@/lib/samples";
+import { isSample, refreshedSample, SAMPLES } from "@/lib/sample-registry";
 import { PHASES } from "@/lib/types";
 import { api } from "@/lib/api";
 import { pullRemoteProjects } from "@/lib/sync";
@@ -26,11 +26,11 @@ export function StudioHome() {
     if (hydrated && me?.user && !me.user.guest && me.features.db) pullRemoteProjects().catch(() => {});
   }, [hydrated, me]);
 
-  const openSample = () => {
-    const p = labShortProject();
+  const openSample = (id: string) => {
     // An older copy of the sample is replaced by the current one.
-    if (projects[p.id]?.sampleVersion !== LAB_SAMPLE_VERSION) put(p);
-    router.push(`/studio/${p.id}`);
+    const fresh = refreshedSample(id, projects[id]);
+    if (fresh) put(fresh);
+    router.push(`/studio/${id}`);
   };
 
   const signOut = async () => {
@@ -65,22 +65,26 @@ export function StudioHome() {
         </div>
       ) : null}
 
-      <button onClick={openSample} className="mt-5 flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
-        <span className="grid size-14 place-items-center rounded-2xl" style={{ background: "linear-gradient(160deg,#a5f3fc,#2cc4c0)" }}>
-          <Flask weight="fill" className="size-7 text-white" />
-        </span>
-        <span className="flex-1">
-          <span className="flex items-center gap-2 text-[15px] font-bold">
-            Lab Short <Badge color="#16b8a6">Sample</Badge>
-          </span>
-          <span className="block text-xs text-muted-foreground">A fully directed reference: script, cast, sets, five-camera timeline.</span>
-        </span>
-      </button>
+      <div className="mt-5 space-y-2.5">
+        {SAMPLES.map((sm, i) => (
+          <button key={sm.id} onClick={() => openSample(sm.id)} className="flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
+            <span className="grid size-14 place-items-center rounded-2xl" style={{ background: i === 0 ? "linear-gradient(160deg,#d4d7db,#6b7075)" : "linear-gradient(160deg,#a5f3fc,#2cc4c0)" }}>
+              {i === 0 ? <Cube weight="fill" className="size-7 text-white" /> : <Flask weight="fill" className="size-7 text-white" />}
+            </span>
+            <span className="flex-1">
+              <span className="flex items-center gap-2 text-[15px] font-bold">
+                {sm.title} <Badge color="#16b8a6">Sample</Badge>
+              </span>
+              <span className="block text-xs text-muted-foreground">{sm.blurb}</span>
+            </span>
+          </button>
+        ))}
+      </div>
 
       <h2 className="mb-3 mt-7 text-lg font-bold">Your projects</h2>
       {!hydrated ? (
         <div className="h-24 animate-pulse rounded-[22px] bg-white/70" />
-      ) : list.filter((p) => p.id !== "sample-lab-short").length === 0 ? (
+      ) : list.filter((p) => !isSample(p.id)).length === 0 ? (
         <div className="rounded-[22px] border-2 border-dashed border-brand-200 p-6 text-center text-sm text-muted-foreground">
           <FilmSlate weight="fill" className="mx-auto mb-2 size-9 text-brand-400" />
           No projects yet. Start with an idea.
@@ -88,7 +92,7 @@ export function StudioHome() {
       ) : (
         <ul className="space-y-2.5">
           {list
-            .filter((p) => p.id !== "sample-lab-short")
+            .filter((p) => !isSample(p.id))
             .map((p) => {
               const phase = PHASES.findIndex((x) => x.id === p.phase);
               return (

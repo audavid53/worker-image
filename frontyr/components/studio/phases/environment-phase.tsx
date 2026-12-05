@@ -5,6 +5,7 @@ import {
   ArrowLineDown,
   ArrowsClockwise,
   Camera,
+  Car,
   CheckCircle,
   Circle,
   Copy,
@@ -38,7 +39,7 @@ import { cn, uid } from "@/lib/utils";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
 import { GeneratePanel, IMAGE_3D_TABS, ImageView, PillTabs, useImageActions } from "../media-card";
 
-const SHAPE_ICON: Record<Primitive, typeof Cube> = { box: Cube, cylinder: Cylinder, sphere: Circle, cone: Cube, capsule: Cylinder, plane: Square, torus: Circle };
+const SHAPE_ICON: Record<Primitive, typeof Cube> = { box: Cube, cylinder: Cylinder, sphere: Circle, cone: Cube, capsule: Cylinder, plane: Square, torus: Circle, car: Car };
 const SWATCHES = ["#ffffff", "#e2e8f0", "#94a3b8", "#111827", "#ef4444", "#ff7a59", "#ffb020", "#facc15", "#7ab82b", "#22c55e", "#16b8a6", "#2cc4c0", "#3ba7f5", "#8b6cf6", "#f25ca2", "#b7794b"];
 
 type Panel = "shape" | "objects" | "refine" | "info" | "color" | "name" | "vision" | "plate" | null;

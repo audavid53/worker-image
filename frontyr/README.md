@@ -2,7 +2,7 @@
 
 **Visualize your prompt. Direct it before you hit generate.**
 
-Frontyr turns an idea into a fully directed plan for AI video, the way a film is prepared: a visual script, a cast with block-out bodies, 3D sets, a five-camera timeline, and render-ready prompts cut into 10/15/30-second chunks. Every on-screen decision is stored as data and written out as natural language, so a video model receives a prompt that already knows every action, line, sound and camera move.
+Frontyr turns an idea into a fully directed plan for AI video, the way a film is prepared: a visual script, a cast with block-out bodies, 3D sets, a timeline with camera keys, and render-ready prompts cut into 10/15/30-second chunks. Every on-screen decision is stored as data and written out as natural language, so a video model receives a prompt that already knows every action, line, sound and camera move.
 
 Mobile-first (designed at 390 px), installable as a web app, Next.js 16 + React 19 + Tailwind 4 + TypeScript, shadcn project structure.
 
@@ -15,25 +15,28 @@ A green rail on the left (collapsed: vertical labels with a notch on the active 
 | **1 · Script** | Story setup and outline, then one story beat at a time with ◀ ▶ (or swipe). Action lines (with a clapper icon) and dialogue in a curved bracket of the speaker's colour: the name, the action in parentheses, then the line with a speech icon. No timestamps on the page; timing lives in the data. | `components/studio/phases/script-phase.tsx` |
 | **2 · Style & cast** | Style card plus a character carousel. Every card has an **Image ⇄ 3D** pill. Sheets: attach a reference; **Generate** / **From image** open the prompt with the image models on WaveSpeed (Seedream 5.5, Nano Banana 2.1, GPT Image 2; all can redraw from a picture); want / need / flaw / arc / voice; the body (rigged library body or block-out); a Tripo 3D model, which can be rigged. | `phases/cast-phase.tsx`, `components/studio/media-card.tsx` |
 | **3 · Sets** | Image ⇄ 3D viewport. In 3D: pivot gizmos, axis navigator, view presets. The toolbar switches to object tools (colour, rename, to floor, animate, duplicate, delete) on selection. Refine by prompt; the vision check compares against the attached reference or the concept image. | `phases/environment-phase.tsx` |
-| **4 · Direct** | ◀ beat ▶ at the top. Character (cast) / Scene (props and objects) / Audio / Camera tabs, "+" beside every track name. The playhead moves with time and can be dragged; − / + zoom the timeline; tapping empty lane space deselects. **Add character / Add object**: from the cast or set, the rigged body or prop library, a block-out from a few words, or Tripo. Selecting never switches the view; the selected subject gets a translucent move/turn gizmo. Action tools: Edit, **Path** (draw, drag or AI, plus two key lanes: *action* splits the clip into sections with their own motion and pose, *speed* splits the path into sections with their own pace, drawn as a speed graph), Motion, Pose, Facing, **Animate** (UniMate / Blender on RunPod, or an uploaded GLB), Split, Duplicate, Delete. Camera: one lane per camera, C1–C6; **C6 Free** flies its own path with focus keys and speed keys. Audio: **Generate** makes every line of the beat in each character's ElevenLabs voice, plus the sound effects. | `phases/timeline-phase.tsx`, `components/studio/timeline/*` |
+| **4 · Direct** | ◀ beat ▶ at the top. Character (cast) / Scene (props and objects) / Audio / Camera tabs, "+" beside every track name. The playhead moves with time and can be dragged; − / + zoom the timeline; tapping empty lane space deselects. **Add character / Add object**: from the cast or set, the rigged body or prop library, a block-out from a few words, or Tripo. Selecting never switches the view; the selected subject gets a translucent move/turn gizmo. Action tools: Edit, **Path** (draw, drag or AI, plus two key lanes: *action* splits the clip into sections with their own motion and pose, *speed* splits the path into sections with their own pace, drawn as a speed graph), Motion, Pose, Facing, **Animate** (UniMate / Blender on RunPod, or an uploaded GLB), Split, Duplicate, Delete. Camera: one shot lane; **Add shot**, then **Framing** (Where / Height / Size, On, Look at), **Key here** at the playhead, **Shot** (handheld), **Cut here**, Delete. A **Blocks / Rigged** pill beside the 3D view swaps the bodies. Audio: **Generate** makes every line of the beat in each character's ElevenLabs voice, plus the sound effects. | `phases/timeline-phase.tsx`, `components/studio/timeline/*` |
 | **5 · Render** | The whole film on one timeline: video lane (sequences ≤ 10/15/30 s, previz until generated), text overlays, music. Per sequence: **Generate** (MiniMax H3 direct, or Seedance, H3 Lite, Gemini Omni, Kling and H3 Reference on Replicate, sending the prompt, a captured 3D previz video plus first frame, and character, set and style references), Prompt, Capture previz, Replace (upload). **Export** records the edit, titles and music to MP4/WebM in the browser. **Prompt pack** downloads a ZIP: every sequence's prompt for each video model, the shots, a shot list, references, the script and the plan. | `phases/render-phase.tsx`, `components/studio/render/*` |
 
 ### The camera system (`lib/camera.ts`)
 
-Six cameras are always rolling and point at a shared **focus** (a subject, a group, or a part: full / upper / face / hands / feet). Change the focus and every camera snaps to it.
+One camera per shot, described by **keys**. Each key answers three questions about one subject or a group:
 
-- **C1 Wide, C2 Medium, C3 Close-up** orbit on a sphere around the focus. Zoom sets the radius; angle and height pick the point on the sphere; frame puts the subject on a third.
-- **C4 POV** is locked to a character's eyes and can only re-aim.
-- **C5 Over-the-shoulder** is locked behind an anchor's shoulder; its distance comes from where the focus stands.
-- **Motion** (dolly, truck, pan, tilt, crane, arc, dolly-zoom, handheld) runs over the shot, and an optional **second focus** re-frames the shot from one subject to another.
-- **C6 Free** flies its own path (`params.path`, x/y/z). Focus keys (`focusKeys` / `focusSections`) re-aim it, blending at each key, and speed keys (`timing`) pace it along the path.
-- Each camera only offers the parameters it allows (for example, C4 has no zoom or position).
+| Question | Choices |
+|---|---|
+| Where | **front** · **side** · **back** (side keys pick left or right) |
+| Height | **low** · **eye** · **high** |
+| Size | **wide** (whole body with room) · **medium** (head to below the knees) · **close** (head to mid-thigh) |
 
-`describeCamera()` turns any shot into a sentence, which is what the render prompt uses. `blockingWords()` projects every character through the shot camera to say where they sit in frame ("Chase: frame left, mid-ground, turned to frame right").
+That is 27 framings, and they cover every moment of both reference films. A key can also **look at** someone else, which gives over-the-shoulder and reaction shots. The camera rides with its subject (it moves when they move and swings round when they turn) and blends between keys on a monotone spline, so moves are two framings: back → front on a moving subject is an overtake, front → side → back an orbit, wide → close a push-in, high → low a crane down, a key on one subject then another a reveal. A shot with several keys is a oner; `handheld` is the one shot-level switch. The lens stays wide (24–28 mm), as in the references.
+
+`describeCamera()` turns any shot into a sentence, and a multi-key shot into a one-take description with timed framings ("at 8.5 s the camera overtakes him and leads, close"), which is what the render prompt uses. `blockingWords()` projects every character through the shot camera to say where they sit in frame ("Chase: frame left, mid-ground, turned to frame right").
 
 ### Bodies, keys and generated motion
 
-People use the rigged base bodies shared with Aesyr Studio (`public/characters/base-{regular,female,strong,big}.glb`, `components/three/rigged.tsx`). They are posed by the same action rig as the block-out mannequin: each joint's rotation is applied in character space over the bone's rest pose, after turning the library's A-pose limbs to hang down, so colours, height and build stay customisable. Robots, creatures and props keep the primitive block-out (`components/three/mannequin.tsx`); a Tripo model replaces either.
+**Blocks are the default body.** Each character is two boxes, a body slab and a head cube, coded **front red, sides green, back black**, with a cap in their hair colour; postures (stand, sit, kneel, crouch, lie) change the slab, a few gestures show one arm block, and moving bodies lean into turns. No limbs move: the video model animates them. Cars are box cars with a yellow front bumper, headlights and tail lights. Characters can ride: in a vehicle seat, or with a board under their feet.
+
+The **Blocks / Rigged** toggle (`project.bodies`, on the Direct preview and the cast sheet) swaps in the rigged base bodies shared with Aesyr Studio (`public/characters/base-{regular,female,strong,big}.glb`, `components/three/rigged.tsx`). They are posed by the same action rig as the block-out mannequin: each joint's rotation is applied in character space over the bone's rest pose, after turning the library's A-pose limbs to hang down, so colours, height and build stay customisable. Robots, creatures and props keep the block-out (`components/three/mannequin.tsx`); a Tripo model replaces either when rigged bodies are on.
 
 Actions are clips (motion + pose + path). `motionKeys` / `sections` and `timing` (`lib/keys.ts`) split a clip into motion sections and speed sections. An action's `clipUrl` (from **Animate**: UniMate for rigged bodies, Blender recipes for object models, both on the RunPod workers in `../aesyr-studio-v2/workers`, or an uploaded GLB) plays instead of the built-in motion without touching the timeline or the cameras.
 
@@ -54,7 +57,12 @@ npm run typecheck
 npm run lint
 ```
 
-There's a fully directed **Lab Short** sample in *My projects*, built from the reference breakdown, so you can try the Direct and Render stages straight away.
+Two fully directed samples are in *My projects* (`lib/sample-registry.ts`), so you can try the Direct and Render stages straight away:
+
+- **Night Courier** (`lib/sample-courier.ts`): four block-out oners (a skater through a night market, a driver in traffic, a dropship bay, a garage), recreated key by key from `docs/reference-oner-blockout.md`.
+- **Lab Short** (`lib/samples.ts`): a cut-up dialogue short built from `docs/reference-lab-short.md`.
+
+The `blockout-oner-previz` Claude skill (`../.claude/skills/blockout-oner-previz/`) directs a oner in this style: breaking down a reference, the key grammar, bodies and cars, and a frame-by-frame comparison against the reference (`scripts/frames.cjs`, `scripts/compare.py`).
 
 ## Deploy (Vercel)
 
@@ -93,8 +101,8 @@ The app is stateless serverless with no connection pool (Supabase is reached ove
 ```
 app/                    routes: / (home) · /signin · /studio · /studio/new · /studio/[id] · /api/*
 components/ui/          shadcn-style primitives + pro-sign-in-animation.tsx
-components/studio/      rail, workspace, tool dock, media card, the five phases, timeline/ (tracks, panels, camera squares, scene) and render/ (lanes, player, recorder)
-components/three/       mannequin (block-out rig), primitives, stage, environment editor
+components/studio/      rail, workspace, tool dock, media card, the five phases, timeline/ (tracks, panels, scene) and render/ (lanes, player, recorder)
+components/three/       mannequin (block bodies + action rig), primitives (incl. box car), stage, environment editor
 lib/                    types, camera, scene-state, build-timeline, render, timeline-ops, store, sync
 lib/ai/                 OpenAI client, schemas, prompts, mappers, offline fallbacks
 lib/server/             env, session, http (auth + rate limit wrapper), supabase, db, storage, credits, providers, video, images, billing, google

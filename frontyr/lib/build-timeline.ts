@@ -1,7 +1,7 @@
 // Script → timeline. Deterministic, so it works offline and gives the AI pass a solid first draft.
 // Mirrors the reference breakdown: lanes for characters, animated objects, audio, camera and scene;
 // every action gets an owner, a start/end, a label, and Sound / Path / Motion details.
-import { CAMERA_PRESETS, defaultParams } from "./camera";
+import { defaultParams, shotLabel } from "./camera";
 import type {
   ActionClip,
   ActionMotion,
@@ -31,18 +31,20 @@ export const TRACK_COLORS = {
 } as const;
 
 const MOTION_WORDS: [RegExp, ActionMotion, Pose][] = [
+  [/\b(skate|skates|board|ride|rides|riding|cycle|cycles)/i, "ride", "stand"],
   [/\b(rush|run|sprint|dash|race)/i, "run", "stand"],
   [/\b(walk|step|enter|cross|approach|wheel|leave|exit|stroll)/i, "walk", "stand"],
   [/\b(jump|spring|leap|dive)/i, "jump", "stand"],
   [/\b(fall|drop|trip|tumble|land)/i, "fall", "stand"],
-  [/\b(lie|lies|lying|sprawl)/i, "lie", "lie"],
-  [/\b(sit|seated|sits)/i, "sit", "sit"],
-  [/\b(slump|sag|droop|sink)/i, "slump", "slump"],
+  [/\b(lie|lies|lying|sprawl)/i, "idle", "lie"],
+  [/\b(kneel|kneels|kneeling)/i, "kneel", "kneel"],
+  [/\b(crouch|duck|ducks|hide|hides)/i, "idle", "crouch"],
+  [/\b(sit|seated|sits|drive|drives|driving)/i, "sit", "sit"],
   [/\b(point)/i, "point", "point"],
   [/\b(reach|take|grab|lift|catch|hand)/i, "reach", "reach"],
   [/\b(turn|spin|look)/i, "turn", "stand"],
-  [/\b(gesture|spread|wave|arms out|open(s)? (his|her|their) hands)/i, "gesture", "arms-out"],
-  [/\b(cheer|celebrate|dance)/i, "celebrate", "arms-out"],
+  [/\b(gesture|spread|wave|arms out|open(s)? (his|her|their) hands)/i, "talk", "arms-out"],
+  [/\b(cheer|celebrate|dance)/i, "jump", "hands-up"],
 ];
 
 export function guessMotion(text: string): { motion: ActionMotion; pose: Pose } {
@@ -190,21 +192,21 @@ export function buildTimeline(project: Pick<Project, "script" | "characters" | "
             if (!mentions(bl.text, o.name)) continue;
             clips.push({ id: id("p"), kind: "action", trackId: `t-${o.id}`, start: bl.start, end: bl.end, label: actionLabel(bl.text, o.name), subjectId: o.id, motion: "idle", pose: "stand", sound: "—", pathNote: "", motionNote: "", path: [] } satisfies ActionClip);
           }
-          // Camera: open each scene wide on everyone present, then alternate medium / OTS on whoever is speaking.
+          // Camera: open each scene wide on everyone present, then a medium on the speaker
+          // (over the listener's shoulder when someone is listening), else a medium on who acts.
           const speakers = sc.blocks.filter((x) => x.kind === "dialogue" && x.start < bl.end && x.end > bl.start).flatMap((x) => (x.kind === "dialogue" ? x.characterIds : []));
           const focusIds = who.length ? who.map((c) => c.id) : [...present];
           let params: CameraParams;
           if (firstShot || focusIds.length > 2) {
-            params = defaultParams("C1", { subjectIds: focusIds.length ? focusIds : [...present], part: "full" });
+            params = defaultParams(focusIds.length ? focusIds : [...present].slice(0, 1), { size: "wide" });
           } else if (speakers.length === 1 && present.size >= 2) {
-            const other = [...present].find((p) => p !== speakers[0]);
-            params = { ...defaultParams("C5", { subjectIds: [speakers[0]], part: "upper" }, other), shoulder: shotNo % 2 ? "left" : "right" };
+            const other = [...present].find((p) => p !== speakers[0])!;
+            params = defaultParams([other], { look: [speakers[0]], angle: "back", side: shotNo % 2 ? "left" : "right" });
           } else {
-            params = defaultParams("C2", { subjectIds: focusIds.slice(0, 2), part: "upper" });
+            params = defaultParams(focusIds.slice(0, 2));
           }
-          if (!params.focus.subjectIds.length) params.focus.subjectIds = [...present].slice(0, 1);
           shotNo++;
-          clips.push({ id: id("s"), kind: "shot", trackId: cam.id, start: bl.start, end: bl.end, label: `${CAMERA_PRESETS[params.camera].name}`, shotId: `S${String(shotNo).padStart(2, "0")}`, params } satisfies ShotClip);
+          clips.push({ id: id("s"), kind: "shot", trackId: cam.id, start: bl.start, end: bl.end, label: shotLabel(params), shotId: `S${String(shotNo).padStart(2, "0")}`, params } satisfies ShotClip);
           firstShot = false;
         }
       }

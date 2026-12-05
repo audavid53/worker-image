@@ -2,9 +2,11 @@
 // Pure functions over the Project, shared by the 3D preview, the camera solver and prompt compilation.
 import type { ActionClip, ActionMotion, Beat, Character, HoldPlace, Mark, PathPoint, Pose, Project, SceneObject, ShotClip, Vec3 } from "./types";
 import { motionAt, speedAt, travel } from "./keys";
-import type { SubjectLookup, SubjectState } from "./camera";
+import type { SubjectLookup, SubjectState, SubjectTrack } from "./camera";
 
 export interface SubjectPose extends SubjectState {
+  /** Objects: width (x) of the object, for seats. */
+  extentW?: number;
   id: string;
   kind: "character" | "object";
   moving: boolean;
@@ -91,6 +93,41 @@ export function pointAlong(points: PathPoint[], u: number): { x: number; y: numb
   return { x: last.x, y: last.y ?? 0, z: last.z, heading: 0 };
 }
 
+/**
+ * A path as a smooth curve: centripetal Catmull-Rom through the points, sampled densely, so
+ * subjects travel round corners instead of snapping (and the camera riding with them swings
+ * smoothly). Passes through every point; heights follow the same curve.
+ */
+export function smoothPath(points: (PathPoint & { y: number })[]): (PathPoint & { y: number })[] {
+  if (points.length < 3) return points;
+  const out: (PathPoint & { y: number })[] = [points[0]];
+  const P = (i: number) => points[Math.max(0, Math.min(points.length - 1, i))];
+  const knot = (a: PathPoint, b: PathPoint) => Math.max(1e-4, Math.sqrt(Math.hypot(b.x - a.x, b.z - a.z)));
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = i === 0 ? { x: 2 * P(0).x - P(1).x, z: 2 * P(0).z - P(1).z, y: P(0).y } : P(i - 1);
+    const p1 = P(i);
+    const p2 = P(i + 1);
+    const p3 = i + 2 >= points.length ? { x: 2 * p2.x - p1.x, z: 2 * p2.z - p1.z, y: p2.y } : P(i + 2);
+    const t1 = knot(p0, p1);
+    const t2 = t1 + knot(p1, p2);
+    const t3 = t2 + knot(p2, p3);
+    const N = Math.max(4, Math.min(16, Math.ceil(Math.hypot(p2.x - p1.x, p2.z - p1.z) * 2)));
+    for (let s = 1; s <= N; s++) {
+      const t = t1 + ((t2 - t1) * s) / N;
+      const f = (k: "x" | "z" | "y") => {
+        const a1 = ((t1 - t) * p0[k] + t * p1[k]) / t1;
+        const a2 = ((t2 - t) * p1[k] + (t - t1) * p2[k]) / (t2 - t1);
+        const a3 = ((t3 - t) * p2[k] + (t - t2) * p3[k]) / (t3 - t2);
+        const b1 = ((t2 - t) * a1 + t * a2) / t2;
+        const b2 = ((t3 - t) * a2 + (t - t1) * a3) / (t3 - t1);
+        return ((t2 - t) * b1 + (t - t1) * b2) / (t2 - t1);
+      };
+      out.push(s === N ? p2 : { x: f("x"), z: f("z"), y: f("y") });
+    }
+  }
+  return out;
+}
+
 function defaultMark(project: Project, id: string, beat?: Beat): Mark {
   const chars = project.characters;
   const i = chars.findIndex((c) => c.id === id);
@@ -104,6 +141,12 @@ function defaultMark(project: Project, id: string, beat?: Beat): Mark {
   return { x: 0, z: 0, facing: 0 };
 }
 
+/** Objects: the largest horizontal size (so a long car is framed by its length). */
+export function subjectExtent(project: Project, id: string): number | undefined {
+  const o = findObject(project, id)?.obj;
+  return o ? Math.max(o.scale[0], o.scale[2]) : undefined;
+}
+
 export function subjectHeight(project: Project, id: string): number {
   const c = findCharacter(project, id);
   if (c) return c.blockout.height;
@@ -112,9 +155,9 @@ export function subjectHeight(project: Project, id: string): number {
   return 1.7;
 }
 
-const HANDS_FORWARD = new Set<string>(["reach", "take", "place", "push", "sit-reach", "ready", "tinker", "type", "aim", "point", "stop", "stop-hand", "swing", "wag"]);
-const HANDS_OUT = new Set<string>(["arms-out", "plant", "gather", "celebrate"]);
-const HANDS_UP = new Set<string>(["hands-up", "startle", "catch", "hand-to-head"]);
+const HANDS_FORWARD = new Set<string>(["reach", "point"]);
+const HANDS_OUT = new Set<string>(["arms-out", "ride"]);
+const HANDS_UP = new Set<string>(["hands-up", "jump"]);
 
 /**
  * Where a held object rides on its holder, in world space (approximate hand positions by pose).
@@ -127,9 +170,17 @@ export function holdPoint(holder: SubjectPose, at: HoldPlace): { point: Vec3; fa
   const fwd: Vec3 = [Math.sin(f), 0, Math.cos(f)];
   const right: Vec3 = [-Math.cos(f), 0, Math.sin(f)];
   if (at === "on-top") return { point: [x, y + H, z], facing: holder.facing };
+  if (at === "feet") return { point: [x, y, z], facing: holder.facing };
+  if (at === "seat") {
+    // The driver's seat of a vehicle (front left, at seat height); for a character, their lap.
+    const w = holder.extentW ?? H * 0.5;
+    const l = holder.extent ?? H * 0.5;
+    const left: Vec3 = [-right[0], 0, -right[2]];
+    return { point: [x + left[0] * w * 0.2 + fwd[0] * l * 0.04, y + H * 0.2, z + left[2] * w * 0.2 + fwd[2] * l * 0.04], facing: holder.facing };
+  }
   const key = (k: string) => HANDS_FORWARD.has(k) || HANDS_OUT.has(k) || HANDS_UP.has(k);
   const look = key(holder.motion) ? holder.motion : holder.pose;
-  const seated = holder.pose === "sit" || holder.pose === "sit-reach" || holder.motion === "sit" || holder.motion === "type";
+  const seated = holder.pose === "sit" || holder.motion === "sit";
   let side = 0.2;
   let ahead = 0.05;
   let up = 0.48;
@@ -174,15 +225,17 @@ export function subjectAt(project: Project, id: string, t: number, depth = 0): S
       current = a;
       progress = u;
     }
-    // Held: ride on the holder (now, or where it was let go when the clip ended).
-    if (objInfo && a.holder && depth < 3) {
+    // Held or riding: move with the holder (now, or where it was let go when the clip ended).
+    if (a.holder && depth < 3) {
       const h = subjectAt(project, a.holder.id, Math.min(t, a.end), depth + 1);
       if (h) {
         const { point, facing: hf } = holdPoint(h, a.holder.at);
-        const half = a.holder.at === "on-top" ? 0 : objInfo.obj.scale[1] / 2;
+        const ownH = objInfo ? objInfo.obj.scale[1] : 0;
+        // A seated rider's hips go on the seat: the sitting body starts this far above its feet (mannequin POSTURE.sit).
+        const half = a.holder.at === "seat" ? (isChar ? subjectHeight(project, id) * 0.26 : 0) : a.holder.at === "on-top" ? 0 : a.holder.at === "feet" ? ownH : ownH / 2;
         x = point[0];
         z = point[2];
-        baseY = Math.max(0, point[1] - half);
+        baseY = a.holder.at === "seat" ? point[1] - half : Math.max(0, point[1] - half);
         facing = hf;
         continue;
       }
@@ -190,7 +243,7 @@ export function subjectAt(project: Project, id: string, t: number, depth = 0): S
     // Objects that fall drop to the floor over the first quarter of the action and stay there.
     if (objInfo && a.motion === "fall") baseY = baseY * (1 - Math.min(1, u / 0.25));
     if (a.path.length >= 1) {
-      const pts = resolveHeights([{ x, z }, ...a.path], baseY);
+      const pts = smoothPath(resolveHeights([{ x, z }, ...a.path], baseY));
       const travelled = pathLength(pts);
       const p = pointAlong(pts, travel(u, a.timing));
       if (travelled > 0.05) {
@@ -221,6 +274,8 @@ export function subjectAt(project: Project, id: string, t: number, depth = 0): S
     pose: now.pose,
     position: [x, baseY, z] as Vec3,
     height: subjectHeight(project, id),
+    extent: isChar ? undefined : subjectExtent(project, id),
+    extentW: objInfo?.obj.scale[0],
     facing,
     moving,
     speed,
@@ -229,12 +284,52 @@ export function subjectAt(project: Project, id: string, t: number, depth = 0): S
   };
 }
 
+/** How tall a body is in a posture, as a fraction of its standing height (what the camera frames). */
+const POSTURE_HEIGHT: Partial<Record<string, number>> = { sit: 0.82, kneel: 0.78, crouch: 0.66, lie: 0.3 };
+
 export function lookupAt(project: Project, t: number): SubjectLookup {
   const cache = new Map<string, SubjectPose | undefined>();
   return (id: string) => {
-    if (!cache.has(id)) cache.set(id, subjectAt(project, id, t));
+    if (!cache.has(id)) {
+      const s = subjectAt(project, id, t);
+      const k = s?.kind === "character" ? (POSTURE_HEIGHT[s.motion] ?? POSTURE_HEIGHT[s.pose] ?? 1) : 1;
+      cache.set(id, s && k !== 1 ? { ...s, height: s.height * k } : s);
+    }
     return cache.get(id);
   };
+}
+
+/** Subjects at any time: what the camera rides with (it reads ahead and behind to smooth turns). */
+export function trackOf(project: Project): SubjectTrack {
+  const cache = new Map<number, SubjectLookup>();
+  return (t: number) => {
+    const k = Math.round(t * 1000);
+    let l = cache.get(k);
+    if (!l) {
+      if (cache.size > 64) cache.clear();
+      l = lookupAt(project, t);
+      cache.set(k, l);
+    }
+    return l;
+  };
+}
+
+/**
+ * How far a moving character leans (radians): banked into turns like a rider (from speed and turn
+ * rate) and tipped forward with speed. Blocks don't animate limbs, so lean is what sells motion.
+ */
+export function leanAt(project: Project, id: string, t: number): { bank: number; pitch: number } {
+  if (!findCharacter(project, id)) return { bank: 0, pitch: 0 };
+  const now = subjectAt(project, id, t);
+  if (!now?.moving || now.speed < 0.6 || now.action?.holder?.at === "seat") return { bank: 0, pitch: 0 };
+  const dt = 0.25; // a wide window, so a corner reads as one smooth lean rather than a twitch
+  const a = subjectAt(project, id, t - dt);
+  const b = subjectAt(project, id, t + dt);
+  if (!a || !b) return { bank: 0, pitch: 0 };
+  const yawRate = ((((b.facing - a.facing + 540) % 360) - 180) * DEG) / (2 * dt);
+  const bank = Math.max(-0.5, Math.min(0.5, Math.atan((now.speed * yawRate) / 9.8)));
+  const pitch = Math.min(0.22, now.speed * 0.035);
+  return { bank, pitch };
 }
 
 export function shotAt(project: Project, t: number): ShotClip | undefined {

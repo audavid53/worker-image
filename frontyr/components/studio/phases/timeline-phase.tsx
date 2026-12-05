@@ -2,14 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowsOutCardinal,
   CaretLeft,
   CaretRight,
   Check,
   Copy,
-  Crosshair,
   Cube,
-  FilmSlate,
   FrameCorners,
   Footprints,
   MapPin,
@@ -38,17 +35,15 @@ import { useProjects } from "@/lib/store";
 import { useEditor } from "@/lib/editor-store";
 import { aspectRatio, beatAt, environmentForBeat, shotAt, subjectAt, subjectName, subjectsInBeat } from "@/lib/scene-state";
 import { addAction, addLine, addShot, addSound, duplicateClip, findClip, removeClip, splitClip } from "@/lib/timeline-ops";
-import { CAMERA_PRESETS, paramsForCamera } from "@/lib/camera";
-import { CAMERA_IDS, type ActionClip, type CameraId, type Clip, type DialogueClip, type Project, type ShotClip, type SoundClip, type Track } from "@/lib/types";
+import { addKey, CAMERA_COLOR, shotLabel } from "@/lib/camera";
+import { type ActionClip, type Clip, type DialogueClip, type Project, type ShotClip, type SoundClip, type Track } from "@/lib/types";
 import { api } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { AddSubject, usePendingModels } from "../timeline/add-subject";
 import { AudioBatch } from "../timeline/audio-batch";
-import { seedFreePath } from "../timeline/panels";
 import { cn, formatTime } from "@/lib/utils";
 import { SceneView } from "../timeline/scene-view";
 import { FitFrame } from "../fit-frame";
-import { CameraSquares } from "../timeline/multicam";
 import { Tracks } from "../timeline/tracks";
 import { ActionPanel, AudioPanel, CameraPanel, LookFields, playClip, speak, type ActionSection, type AudioSection, type CameraSection } from "../timeline/panels";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
@@ -65,8 +60,8 @@ const TABS: { id: Tab; label: string; icon: typeof UsersThree; color: string }[]
 // Character: the cast. Scene: the props and objects that act. The location is a beat setting (Scene → Location).
 const tabOf = (t: Track): Tab => (t.group === "character" ? "character" : t.group === "object" || t.group === "scene" ? "scene" : t.group === "audio" ? "audio" : "camera");
 
-/** One lane per camera; the shots cut to that camera sit on its lane. */
-const CAMERA_LANES: Track[] = CAMERA_IDS.map((id) => ({ id: `cam:${id}`, group: "camera", label: CAMERA_PRESETS[id].name, refId: id, color: CAMERA_PRESETS[id].color }));
+/** One camera lane: every shot sits on it, its keys shown as ticks. */
+const CAMERA_LANES: Track[] = [{ id: "t-cam", group: "camera", label: "Camera", color: CAMERA_COLOR }];
 
 /** Poll UniMate / Blender motion jobs on action clips and attach the animated GLB when it is ready. */
 function usePendingMotion(project: Project) {
@@ -225,17 +220,8 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
       const id = mutate((d) => addAction(d, track.refId!, t).id);
       if (id) selectClip(id, "action:edit");
     } else if (track.group === "camera") {
-      const cam = (track.refId ?? "C1") as CameraId;
-      const id = mutate((d) => {
-        const s = addShot(d, t);
-        if (s.params.camera !== cam) {
-          const next = paramsForCamera(cam, s.params);
-          s.params = cam === "C6" ? { ...next, path: seedFreePath(d, s) } : next;
-          s.label = CAMERA_PRESETS[cam].name;
-        }
-        return s.id;
-      });
-      if (id) selectClip(id, cam === "C6" ? "camera:path" : "camera:edit");
+      const id = mutate((d) => addShot(d, t).id);
+      if (id) selectClip(id, "camera:key");
     } else if (track.audioKind === "voice" && track.refId) {
       const id = mutate((d) => addLine(d, track.refId!, t));
       if (id) selectClip(id, "audio:text");
@@ -269,12 +255,23 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: del },
     ];
   } else if (clip?.kind === "shot") {
-    const color = CAMERA_PRESETS[clip.params.camera].color;
-    const t1 = (id: CameraSection, label: string, icon: Tool["icon"]): Tool => ({ id, label, icon, color, active: panel === `camera:${id}`, onClick: () => toggle(`camera:${id}`) });
-    const free = CAMERA_PRESETS[clip.params.camera].mode === "free";
+    const t1 = (id: CameraSection, label: string, icon: Tool["icon"]): Tool => ({ id, label, icon, color: CAMERA_COLOR, active: panel === `camera:${id}`, onClick: () => toggle(`camera:${id}`) });
     tools = [
-      t1("edit", "Edit", PencilSimple),
-      ...(free ? [t1("path", "Path", Path)] : [t1("focus", "Focus", Crosshair), t1("position", "Position", ArrowsOutCardinal), t1("frame", "Frame", FrameCorners), t1("motion", "Motion", FilmSlate)]),
+      t1("key", "Framing", FrameCorners),
+      {
+        id: "addkey",
+        label: "Key here",
+        icon: Plus,
+        color: CAMERA_COLOR,
+        onClick: () => {
+          patchClip<ShotClip>(clip.id)((c) => {
+            addKey(c.params, Math.min(1, Math.max(0, (t - c.start) / Math.max(0.01, c.end - c.start))));
+            c.label = shotLabel(c.params);
+          });
+          setPanel("camera:key");
+        },
+      },
+      t1("shot", "Shot", PencilSimple),
       { id: "split", label: "Cut here", icon: Scissors, color: "#64748b", onClick: () => selectClip(mutate((d) => splitClip(d, clip.id, t)) ?? clip.id) },
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: del },
     ];
@@ -316,13 +313,8 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
     ];
   } else {
     tools = [
-      { id: "cut", label: activeShot ? "Cut here" : "Add shot", icon: Scissors, color: "#ff7a59", onClick: () => selectClip(mutate((d) => addShot(d, t).id), "camera:edit") },
-      ...(activeShot
-        ? [
-            { id: "edit", label: "Edit shot", icon: PencilSimple, color: CAMERA_PRESETS[activeShot.params.camera].color, onClick: () => selectClip(activeShot.id, "camera:edit") } as Tool,
-            { id: "motion", label: "Motion", icon: FilmSlate, color: CAMERA_PRESETS[activeShot.params.camera].color, onClick: () => selectClip(activeShot.id, "camera:motion") } as Tool,
-          ]
-        : []),
+      { id: "cut", label: activeShot ? "Cut here" : "Add shot", icon: Scissors, color: CAMERA_COLOR, onClick: () => selectClip(mutate((d) => addShot(d, t).id), "camera:key") },
+      ...(activeShot ? [{ id: "edit", label: "Framing", icon: FrameCorners, color: CAMERA_COLOR, onClick: () => selectClip(activeShot.id, "camera:key") } as Tool] : []),
     ];
   }
 
@@ -333,12 +325,8 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
     "action:pose": "Pose",
     "action:facing": "Facing",
     "action:mocap": "Animate",
-    "camera:path": "Free camera path",
-    "camera:edit": "Camera",
-    "camera:focus": "Focus",
-    "camera:position": "Position",
-    "camera:frame": "Zoom & frame",
-    "camera:motion": "Camera motion",
+    "camera:key": "Camera framing",
+    "camera:shot": "Shot",
     "audio:voice": "Voice",
     "audio:text": "Line",
     location: "Location for this beat",
@@ -404,7 +392,6 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
               }
             }}
             onPathChange={clip?.kind === "action" ? (pts) => patchClip<ActionClip>(clip.id)((c) => void (c.path = pts)) : undefined}
-            onShotPathChange={clip?.kind === "shot" ? (pts) => patchClip<ShotClip>(clip.id)((c) => void (c.params.path = pts)) : undefined}
             onMoveSubject={(id, dx, dy, dz, dYaw) =>
               update(project.id, (d) => {
                 const b = d.timeline.beats.find((x) => x.id === beat?.id);
@@ -433,9 +420,16 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
             {editMode ? <VideoCamera weight="fill" className="size-4" /> : <Cube weight="fill" className="size-4" />}
             {editMode ? "Shot view" : "3D view"}
           </button>
+          <button
+            onClick={() => update(project.id, (d) => void (d.bodies = (d.bodies ?? "blocks") === "blocks" ? "rigged" : undefined))}
+            aria-label="Switch between block bodies and rigged models"
+            className="flex h-8 items-center rounded-full bg-black/55 px-3 text-[11px] font-extrabold text-white shadow backdrop-blur-md active:scale-95"
+          >
+            {(project.bodies ?? "blocks") === "blocks" ? "Blocks" : "Rigged"}
+          </button>
           {!editMode && activeShot ? (
-            <span className="pointer-events-none rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white shadow" style={{ background: CAMERA_PRESETS[activeShot.params.camera].color }}>
-              {activeShot.shotId} · {CAMERA_PRESETS[activeShot.params.camera].name}
+            <span className="pointer-events-none rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white shadow" style={{ background: CAMERA_COLOR }}>
+              {activeShot.shotId} · {shotLabel(activeShot.params)}
             </span>
           ) : null}
         </div>
@@ -446,24 +440,6 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
                 {v === "persp" ? "3D" : v}
               </button>
             ))}
-          </div>
-        ) : null}
-        {tab === "camera" && activeShot ? (
-          <div className="absolute inset-x-0 bottom-14 flex justify-center">
-            <CameraSquares
-              size={48}
-              project={project}
-              shot={activeShot}
-              onPick={(cam) =>
-                patchClip<ShotClip>(activeShot.id)((c) => {
-                  const next = paramsForCamera(cam, c.params);
-                  const inBeat = beat ? Object.keys(beat.marks) : [];
-                  const path = cam === "C6" && !c.params.path?.length ? seedFreePath(project, c) : c.params.path;
-                  c.params = { ...next, path, anchorId: next.anchorId ?? project.characters.find((ch) => inBeat.includes(ch.id) && !c.params.focus.subjectIds.includes(ch.id))?.id };
-                  c.label = CAMERA_PRESETS[cam].name;
-                })
-              }
-            />
           </div>
         ) : null}
         {/* floating transport */}

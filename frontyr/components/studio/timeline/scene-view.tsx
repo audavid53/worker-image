@@ -9,8 +9,8 @@ import { PrimitiveMesh } from "@/components/three/primitive";
 import { Stage } from "@/components/three/stage";
 import { AXIS_COLORS } from "@/components/three/environment-editor";
 import { CharacterBody, ModelBody, type BodyDriver } from "@/components/three/rigged";
-import { CAMERA_PRESETS, solveCamera } from "@/lib/camera";
-import { aspectRatio, beatAt, environmentForBeat, lookupAt, resolveHeights, shotAt, subjectAt, subjectsInBeat } from "@/lib/scene-state";
+import { CAMERA_COLOR, solveCamera } from "@/lib/camera";
+import { aspectRatio, beatAt, environmentForBeat, leanAt, resolveHeights, shotAt, subjectAt, subjectsInBeat, trackOf } from "@/lib/scene-state";
 import { useEditor, type PathView } from "@/lib/editor-store";
 import type { ActionClip, PathPoint, Project, ShotClip } from "@/lib/types";
 
@@ -29,13 +29,14 @@ function useLockOrbit() {
 
 /** Drives the default camera from the active shot at the playhead. */
 function ShotCamera({ project }: { project: Project }) {
+  const track = useMemo(() => trackOf(project), [project]);
   useFrame((state) => {
     const camera = state.camera as PCam;
     const size = state.size;
     const t = useEditor.getState().t;
     const shot = shotAt(project, t);
     const aspect = size.width / Math.max(1, size.height);
-    const solved = shot ? solveCamera(shot.params, lookupAt(project, t), (t - shot.start) / Math.max(0.01, shot.end - shot.start), aspect, t) : undefined;
+    const solved = shot ? solveCamera(shot, track, t, aspect) : undefined;
     if (solved) {
       camera.position.set(...solved.position);
       camera.fov = solved.fov;
@@ -63,6 +64,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 
 function Subject({ project, id, ghost, selected, onSelect }: { project: Project; id: string; ghost: boolean; selected: boolean; onSelect: () => void }) {
   const ref = useRef<Group>(null);
+  const leanRef = useRef<Group>(null);
   const char = project.characters.find((c) => c.id === id);
   const obj = useMemo(() => project.environments.flatMap((e) => e.objects).find((o) => o.id === id), [project.environments, id]);
   const state = useRef<ReturnType<BodyDriver>>({ motion: "idle", pose: "stand", progress: 0, speed: 0, time: 0 });
@@ -74,14 +76,19 @@ function Subject({ project, id, ghost, selected, onSelect }: { project: Project;
     const n = nudge.id === id ? nudge : null;
     ref.current.position.set(s.position[0] + (n?.d[0] ?? 0), s.position[1] + (obj && !obj.model ? obj.scale[1] / 2 : 0) + (n?.d[1] ?? 0), s.position[2] + (n?.d[2] ?? 0));
     ref.current.rotation.y = (s.facing + (n?.yaw ?? 0)) * DEG;
+    if (leanRef.current) {
+      const l = leanAt(project, id, t);
+      leanRef.current.rotation.set(l.pitch, 0, -l.bank);
+    }
     const a = s.action;
     // Rendering for a video model: hold the pose (no stiff procedural motion) unless a real motion
     // clip drives the body, and hide props riding in hands (the prompt describes them).
     const render = useEditor.getState().previzRender;
     ref.current.visible = !(render && obj && a?.holder && a.holder.at !== "on-top");
-    const travel = s.motion === "run" || s.motion === "plant" ? "run" : s.motion === "push" ? "push" : "walk";
+    // Riders keep their stance; walkers and runners play their gait while they travel.
+    const travel = s.motion === "ride" || s.motion === "run" ? s.motion : "walk";
     state.current = {
-      motion: render && !a?.clipUrl ? "idle" : s.moving ? travel : s.motion,
+      motion: render && !a?.clipUrl ? (s.motion === "ride" ? "ride" : "idle") : s.moving ? travel : s.motion,
       pose: s.pose,
       progress: s.actionProgress,
       speed: s.speed,
@@ -94,8 +101,9 @@ function Subject({ project, id, ghost, selected, onSelect }: { project: Project;
 
   return (
     <group ref={ref}>
+      <group ref={leanRef}>
       {char ? (
-        <CharacterBody character={char} opacity={ghost ? 0.18 : 1} selected={selected} onSelect={onSelect} driver={driver} />
+        <CharacterBody character={char} bodies={project.bodies ?? "blocks"} opacity={ghost ? 0.18 : 1} selected={selected} onSelect={onSelect} driver={driver} />
       ) : obj?.model?.url ? (
         <Suspense fallback={null}>
           <ModelBody url={obj.model.url} size={obj.scale} opacity={opacity} selected={selected} onSelect={onSelect} driver={driver} />
@@ -111,6 +119,7 @@ function Subject({ project, id, ghost, selected, onSelect }: { project: Project;
           onClick={(e) => (e.stopPropagation(), onSelect())}
         />
       ) : null}
+      </group>
     </group>
   );
 }
@@ -359,18 +368,18 @@ function PathEditor({ start, points, color, onChange, draw, editable, free }: { 
   );
 }
 
-/** The free camera as a small glyph on its path, aimed where it looks (3D view only). */
+/** The shot's camera as a small glyph, aimed where it looks (3D view only). */
 function CameraGlyph({ project, shot }: { project: Project; shot: ShotClip }) {
   const ref = useRef<Group>(null);
+  const track = useMemo(() => trackOf(project), [project]);
   useFrame(() => {
     const t = useEditor.getState().t;
-    const p = Math.min(1, Math.max(0, (t - shot.start) / Math.max(0.01, shot.end - shot.start)));
-    const solved = solveCamera(shot.params, lookupAt(project, Math.min(shot.end - 0.001, Math.max(shot.start, t))), p, 16 / 9, t);
+    const solved = solveCamera(shot, track, Math.min(shot.end - 0.001, Math.max(shot.start, t)), aspectRatio(project));
     if (!solved || !ref.current) return;
     ref.current.position.set(...solved.position);
     ref.current.lookAt(...solved.target);
   });
-  const color = CAMERA_PRESETS[shot.params.camera].color;
+  const color = CAMERA_COLOR;
   return (
     <group ref={ref}>
       <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.18]}>
@@ -412,7 +421,6 @@ export function SceneView({
   selectedShot,
   onSelectSubject,
   onPathChange,
-  onShotPathChange,
   onMoveSubject,
 }: {
   project: Project;
@@ -422,7 +430,6 @@ export function SceneView({
   selectedShot?: ShotClip | null;
   onSelectSubject: (id: string) => void;
   onPathChange?: (pts: PathPoint[]) => void;
-  onShotPathChange?: (pts: PathPoint[]) => void;
   onMoveSubject?: (id: string, dx: number, dy: number, dz: number, dYaw: number) => void;
 }) {
   const beatId = useEditor((s) => beatAt(project, s.t)?.id);
@@ -446,7 +453,6 @@ export function SceneView({
     const s = subjectAt(project, selectedClip.subjectId, Math.max(0, selectedClip.start - 0.001));
     return s ? { x: s.position[0], y: s.position[1], z: s.position[2] } : { x: 0, y: 0, z: 0 };
   }, [project, selectedClip]);
-  const freeShot = selectedShot && CAMERA_PRESETS[selectedShot.params.camera].mode === "free" ? selectedShot : null;
 
   return (
     <Canvas shadows dpr={[1, 2]} gl={{ antialias: true, preserveDrawingBuffer: true }} camera={{ fov: 40, position: [0, 2, 8] }}>
@@ -465,12 +471,7 @@ export function SceneView({
       <ContactShadows position={[0, 0.004, 0]} opacity={0.3} scale={Math.max(...(env?.size ?? [10, 10]))} blur={2.4} far={3} />
       {mode === "shot" ? <ShotCamera project={project} /> : <EditCameras view={pathView} focus={focus} />}
       {selectedClip && onPathChange ? <PathEditor start={actionStartPt} points={selectedClip.path} color={accent} onChange={onPathChange} draw={draw} editable={mode === "edit"} /> : null}
-      {freeShot && onShotPathChange && mode === "edit" ? (
-        <>
-          <PathEditor points={freeShot.params.path ?? []} color={CAMERA_PRESETS.C6.color} onChange={onShotPathChange} draw={draw} editable free />
-          <CameraGlyph project={project} shot={freeShot} />
-        </>
-      ) : null}
+      {selectedShot && mode === "edit" ? <CameraGlyph project={project} shot={selectedShot} /> : null}
       {mode === "edit" ? (
         <GizmoHelper alignment="bottom-right" margin={[44, 44]}>
           <GizmoViewport axisColors={AXIS_COLORS} labelColor="#fff" scale={34} />

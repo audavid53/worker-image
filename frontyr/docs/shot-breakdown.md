@@ -26,13 +26,13 @@ result stays easy to edit.
 
 | Shot sheet | Frontyr |
 | --- | --- |
-| `shot.start` / `end` | A shot clip on the camera's lane (Camera tab) |
-| `camera.move` static, pan, tilt, push_in, pull_out, truck, crane, orbit | Shot preset + motion (static, pan, tilt, dolly in/out, truck, crane, arc) |
-| `camera.move` follow, or any compound move | Free camera: a path with focus keys and spacing keys |
-| `camera.framing` wide / full / medium / close | Shot size |
-| `camera.angle`, `pitch_deg`, `height_m` | Camera height (ground, low, eye, high, overhead); free camera point height |
-| `camera.fov_deg` | Lens (mm), from the horizontal field of view |
-| `camera.handheld` | Motion: handheld |
+| `shot.start` / `end` | A shot clip on the camera lane (Camera tab) |
+| `camera.move` static, push_in, pull_out, crane, orbit, follow, lead | Camera keys: one key for static, two or more for a move (wide → close is a push, high → low a crane, front → side → back an orbit, back / front on a moving subject a follow / lead) |
+| `camera.framing` wide / full / medium / close | Key size: wide, medium, close |
+| `camera.angle`, `pitch_deg`, `height_m` | Key height: low, eye, high |
+| subject the camera is on, over-the-shoulder | Key *on* (a subject or group) and *look at* |
+| `camera.fov_deg` | Not set: the lens stays wide (24–28 mm), as in both references |
+| `camera.handheld` | Shot: handheld |
 | subject `class`, `size_m` | A cast character (rigged body), or an object (library prop, block-out or Tripo) |
 | subject `posture` stand / sit | Pose per motion section |
 | subject `path` keys `{t, pos_m, facing_deg}` | Start mark (x, z, facing) + the action's path points; positions are metres, origin under the first-frame camera |
@@ -49,9 +49,8 @@ reference films.
 1. **Shot sheet import.** Paste or upload a sheet (or a video that Claude reads) to create a beat:
    cameras, shot clips, marks, paths, motion sections and set pieces. Everything it creates stays
    editable in the timeline.
-2. **Camera keys on the free camera.** Its path already carries position and height. Each point
-   also needs a lens (zoom and dolly-zoom) and, optionally, a tilt or roll override. One
-   timeline, with keys that hold those values.
+2. ~~Camera keys on the free camera.~~ Done differently: the free camera is gone and every shot
+   is camera keys (where · height · size on a subject); see `reference-oner-blockout.md`.
 3. **Facing along a path.** A subject's facing comes from its direction of travel, plus an end
    facing. Walking backwards, side-stepping or looking around while moving needs facing keys on
    the action timeline.

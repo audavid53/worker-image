@@ -1,7 +1,7 @@
 // Strict JSON schemas for every AI step. Structured Outputs need every field present, so
 // "optional" values are nullable instead. Each schema maps 1:1 onto part of the Project.
 import { z } from "zod";
-import { ACTION_MOTIONS, ANGLES, BLOCKOUT_KINDS, CAMERA_IDS, FOCUS_PARTS, FRAMES, HEIGHTS, HOLD_PLACES, MOTIONS, POSES, PRIMITIVES, SHOT_SIZES } from "@/lib/types";
+import { ACTION_MOTIONS, BLOCKOUT_KINDS, CAMERA_ANGLES, CAMERA_HEIGHTS, HOLD_PLACES, POSES, PRIMITIVES, SHOT_SIZES } from "@/lib/types";
 
 /** Spacing presets (lib/keys EASES) the director picks per move. */
 export const SPACINGS = ["smooth", "linear", "ease-in", "ease-out", "snap", "build", "overshoot", "anticipate"] as const;
@@ -116,7 +116,6 @@ export const VisionAI = z.object({
 });
 
 /* Phase 4 — timeline */
-const FocusAI = z.object({ subjects: z.array(z.string()), part: z.enum(FOCUS_PARTS) });
 export const TimelineBeatAI = z.object({
   beatIndex: z.number().int(),
   marks: z.array(z.object({ subject: z.string(), x: z.number(), z: z.number(), facing: z.number() })),
@@ -137,26 +136,27 @@ export const TimelineBeatAI = z.object({
       holder: z
         .object({ subject: z.string(), at: z.enum(HOLD_PLACES) })
         .nullable()
-        .describe("objects only: who holds or carries it during this action (the prop rides with them and stays where it is let go)"),
+        .describe("who holds or carries it during this action: a prop in a hand or on top, a character in a vehicle's seat, a board under a rider's feet (it rides with them and stays where it is let go)"),
     }),
   ),
   shots: z.array(
     z.object({
       start: z.number(),
       end: z.number(),
-      camera: z.enum(CAMERA_IDS),
-      focus: FocusAI,
-      size: z.enum(SHOT_SIZES),
-      angle: z.enum(ANGLES),
-      height: z.enum(HEIGHTS),
-      frame: z.enum(FRAMES),
-      motion: z.enum(MOTIONS),
-      motionAmount: z.number(),
-      endFocus: FocusAI.nullable(),
-      anchor: z.string().nullable().describe("C4: whose eyes; C5: whose shoulder is foreground"),
-      shoulder: z.enum(["left", "right"]),
-      lens: z.number().nullable().describe("mm; 18–24 for low centred masters, 35–50 for coverage, null for the camera default"),
-      spacing: z.enum(SPACINGS).nullable().describe("how a camera move is paced (null when static): smooth for pushes, snap for comic reveals"),
+      keys: z
+        .array(
+          z.object({
+            at: z.number().describe("seconds from the start of the shot when the camera reaches this framing"),
+            on: z.array(z.string()).describe("the subject (or group) the camera rides with and frames"),
+            look: z.array(z.string()).nullable().describe("aim at these instead: over-the-shoulder (angle back on the listener, look at the speaker) or a reaction"),
+            angle: z.enum(CAMERA_ANGLES),
+            height: z.enum(CAMERA_HEIGHTS),
+            size: z.enum(SHOT_SIZES),
+            side: z.enum(["left", "right"]).nullable().describe("the subject's left or right; null keeps the side the camera is on"),
+          }),
+        )
+        .describe("one key for a fixed framing; several for a one-take that follows, leads, orbits, pushes or cranes"),
+      handheld: z.boolean(),
     }),
   ),
   look: z.object({ lighting: z.string(), grade: z.string() }).nullable().describe("only when the lighting or look of this beat differs from its set (night, a glow, a wardrobe change)"),

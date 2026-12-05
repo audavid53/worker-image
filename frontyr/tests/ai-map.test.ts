@@ -54,8 +54,8 @@ describe("AI mapping", () => {
           marks: [{ subject: "ana", x: -1, z: 0, facing: 90 }, { subject: "ghost", x: 0, z: 0, facing: 0 }],
           actions: [{ subject: "ana", start: 0, end: 3, label: "Walk to fridge", motion: "walk", pose: "stand", sound: "Footsteps", pathNote: "to the fridge", motionNote: "brisk", path: [{ x: 1, z: -2 }], facing: null, spacing: "ease-out", holder: null }],
           shots: [
-            { start: 0, end: 3, camera: "C1", focus: { subjects: ["ana", "bo"], part: "full" }, size: "wide", angle: "front", height: "eye", frame: "center", motion: "static", motionAmount: 0.5, endFocus: null, anchor: null, shoulder: "right", lens: 20, spacing: null },
-            { start: 3, end: 6, camera: "C5", focus: { subjects: ["bo"], part: "upper" }, size: "medium", angle: "front", height: "eye", frame: "center", motion: "static", motionAmount: 0.5, endFocus: null, anchor: "ana", shoulder: "left", lens: null, spacing: null },
+            { start: 0, end: 3, keys: [{ at: 0, on: ["ana", "bo"], look: null, angle: "front", height: "eye", size: "wide", side: null }, { at: 2, on: ["ana", "ghost"], look: null, angle: "side", height: "eye", size: "medium", side: "left" }], handheld: false },
+            { start: 3, end: 6, keys: [{ at: 3, on: ["ana"], look: ["bo"], angle: "back", height: "eye", size: "medium", side: "left" }], handheld: true },
           ],
           look: null,
           sfx: [],
@@ -68,7 +68,11 @@ describe("AI mapping", () => {
     const shots = tl.clips.filter((c) => c.kind === "shot");
     expect(shots.map((s) => s.kind === "shot" && s.shotId)).toEqual(["S01", "S02"]);
     expect(tl.clips.some((c) => c.kind === "action" && c.label === "Walk to fridge" && c.path.length === 1 && c.timing?.eases?.[0] === "ease-out")).toBe(true);
-    expect(tl.clips.some((c) => c.kind === "shot" && c.params.lens === 20)).toBe(true);
+    const [s1, s2] = shots.filter((s) => s.kind === "shot").map((s) => (s.kind === "shot" ? s : null)!);
+    expect(s1.params.keys.map((k) => Math.round(k.at * 100) / 100)).toEqual([0, 0.67]);
+    expect(s1.params.keys[1].on).toEqual(["ana"]); // unknown subjects dropped
+    expect(s2.params.keys[0]).toMatchObject({ on: ["ana"], look: ["bo"], angle: "back", side: "left" });
+    expect(s2.params.handheld).toBe(true);
     expect(tl.clips.filter((c) => c.kind === "dialogue")).toHaveLength(1);
   });
 

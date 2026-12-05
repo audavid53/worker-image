@@ -13,7 +13,7 @@ import { AnimationMixer, Bone, Box3, Euler, Group, Material, Mesh, MeshStandardM
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { ActionMotion, Blockout, Character, Pose, RigBody } from "@/lib/types";
-import { actionRig, Mannequin } from "./mannequin";
+import { actionRig, BlockBody } from "./mannequin";
 import { rigFor, rigUrl } from "@/lib/rig";
 
 export type BodyDriver = () => { motion: ActionMotion; pose: Pose; progress: number; speed: number; time: number; clip?: { url: string; time: number } };
@@ -230,19 +230,39 @@ export function ModelBody({ url, height, size, opacity = 1, selected = false, on
 
 /* ───────── one entry point for any character ───────── */
 
-export function CharacterBody({ character, opacity = 1, selected = false, onSelect, driver }: { character: Pick<Character, "blockout" | "model">; opacity?: number; selected?: boolean; onSelect?: () => void; driver?: BodyDriver }) {
-  const fallback = <Mannequin blockout={character.blockout} opacity={opacity} selected={selected} onSelect={onSelect} driver={driver} />;
+/**
+ * A character as the project draws it. Blocks (the default) are the colour-coded stand-ins a video
+ * model reads best; "rigged" swaps in the character's generated model, or its rigged library body,
+ * and falls back to blocks for anything without one (robots, creatures, props).
+ */
+export function CharacterBody({
+  character,
+  bodies = "blocks",
+  opacity = 1,
+  selected = false,
+  onSelect,
+  driver,
+}: {
+  character: Pick<Character, "blockout" | "model"> & { color?: string };
+  bodies?: "blocks" | "rigged";
+  opacity?: number;
+  selected?: boolean;
+  onSelect?: () => void;
+  driver?: BodyDriver;
+}) {
+  const blocks = <BlockBody blockout={character.blockout} hair={character.color} opacity={opacity} selected={selected} onSelect={onSelect} driver={driver} />;
+  if (bodies === "blocks") return blocks;
   if (character.model?.url) {
     return (
-      <Suspense fallback={fallback}>
+      <Suspense fallback={blocks}>
         <ModelBody url={character.model.url} height={character.blockout.height} opacity={opacity} selected={selected} onSelect={onSelect} driver={driver} />
       </Suspense>
     );
   }
   const rig = rigFor(character.blockout);
-  if (!rig) return fallback;
+  if (!rig) return blocks;
   return (
-    <Suspense fallback={fallback}>
+    <Suspense fallback={blocks}>
       <RiggedBody body={rig} blockout={character.blockout} opacity={opacity} selected={selected} onSelect={onSelect} driver={driver} />
     </Suspense>
   );

@@ -1,6 +1,6 @@
 // Map AI outputs onto the project model (pure; used by API routes and tests).
 import { buildTimeline, TRACK_COLORS } from "@/lib/build-timeline";
-import { CAMERA_PRESETS } from "@/lib/camera";
+import { shotLabel } from "@/lib/camera";
 import { BEAT_COLORS, CHARACTER_COLORS } from "@/lib/samples";
 import type { ActionClip, Character, Environment, Project, SceneObject, ScriptBeat, ShotClip, SoundClip, Timeline } from "@/lib/types";
 import type { CastAI, EnvironmentAI, ScriptAI, TimelineAI } from "./schemas";
@@ -188,39 +188,30 @@ export function mapTimeline(ai: TimelineAI, project: Pick<Project, "script" | "c
           path: a.path.slice(0, 24).map((p) => ({ x: r2(p.x), z: r2(p.z) })),
           facing: a.facing ?? undefined,
           ...(a.spacing && a.path.length ? { timing: { keys: [], speeds: [1], eases: [a.spacing] } } : {}),
-          ...(a.holder && subjects.has(a.holder.subject) && !project.characters.some((c) => c.id === a.subject) ? { holder: { id: a.holder.subject, at: a.holder.at } } : {}),
+          ...(a.holder && subjects.has(a.holder.subject) && a.holder.subject !== a.subject ? { holder: { id: a.holder.subject, at: a.holder.at } } : {}),
         } satisfies ActionClip);
       }
     }
     if (b.shots.length) {
       base.clips = base.clips.filter((c) => !(c.kind === "shot" && c.start >= beat.start && c.start < beat.end));
       for (const s of b.shots) {
-        const focusIds = s.focus.subjects.filter((x) => subjects.has(x));
-        if (!focusIds.length) continue;
-        const endIds = s.endFocus?.subjects.filter((x) => subjects.has(x)) ?? [];
-        base.clips.push({
-          id: `ai-s${++n}`,
-          kind: "shot",
-          trackId: "t-cam",
-          ...inBeat(s.start, s.end),
-          label: CAMERA_PRESETS[s.camera].name,
-          shotId: "",
-          params: {
-            camera: s.camera,
-            focus: { subjectIds: focusIds, part: s.focus.part },
-            size: s.size,
-            angle: s.angle,
-            height: s.height,
-            frame: s.frame,
-            motion: s.motion,
-            motionAmount: Math.min(1, Math.max(0, s.motionAmount)),
-            endFocus: endIds.length && s.endFocus ? { subjectIds: endIds, part: s.endFocus.part } : undefined,
-            anchorId: s.anchor && subjects.has(s.anchor) ? s.anchor : undefined,
-            shoulder: s.shoulder,
-            ...(s.lens ? { lens: Math.min(135, Math.max(14, Math.round(s.lens))) } : {}),
-            ...(s.spacing && s.motion !== "static" && s.motion !== "handheld" ? { timing: { keys: [], speeds: [1], eases: [s.spacing] } } : {}),
-          },
-        } satisfies ShotClip);
+        const span = inBeat(s.start, s.end);
+        const dur = Math.max(0.01, span.end - span.start);
+        const keys = s.keys
+          .map((k) => ({
+            at: Math.min(1, Math.max(0, r2(k.at) / dur)),
+            on: k.on.filter((x) => subjects.has(x)),
+            ...(k.look?.some((x) => subjects.has(x)) ? { look: k.look.filter((x) => subjects.has(x)) } : {}),
+            angle: k.angle,
+            height: k.height,
+            size: k.size,
+            ...(k.side ? { side: k.side } : {}),
+          }))
+          .filter((k) => k.on.length)
+          .slice(0, 12);
+        if (!keys.length) continue;
+        const params = { keys, ...(s.handheld ? { handheld: true } : {}) };
+        base.clips.push({ id: `ai-s${++n}`, kind: "shot", trackId: "t-cam", ...span, label: shotLabel(params), shotId: "", params } satisfies ShotClip);
       }
     }
     for (const fx of b.sfx) base.clips.push({ id: `ai-fx${++n}`, kind: "sfx", trackId: "t-sfx", ...inBeat(fx.start, fx.end), label: fx.text.slice(0, 40), text: fx.text } satisfies SoundClip);

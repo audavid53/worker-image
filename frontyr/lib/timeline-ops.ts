@@ -1,5 +1,5 @@
 // Small, pure edits on the timeline used by the Direct stage.
-import { defaultParams } from "./camera";
+import { defaultParams, shotLabel, splitKeys } from "./camera";
 import { beatAt, subjectAt } from "./scene-state";
 import type { ActionClip, Clip, Project, ShotClip, Track } from "./types";
 import { uid } from "./utils";
@@ -37,14 +37,19 @@ export function addShot(p: Project, t: number): ShotClip {
   const current = p.timeline.clips.find((c): c is ShotClip => c.kind === "shot" && c.start <= t && c.end > t);
   if (current && t - current.start > 0.3 && current.end - t > 0.3) {
     // split the running shot at the playhead
-    const tail: ShotClip = { ...structuredClone(current), id: uid("s"), start: t };
+    const f = (t - current.start) / Math.max(0.01, current.end - current.start);
+    const [head, rest] = splitKeys(current.params, f);
+    const tail: ShotClip = { ...structuredClone(current), id: uid("s"), start: t, params: rest, label: shotLabel(rest) };
     current.end = t;
+    current.params = head;
+    current.label = shotLabel(head);
     p.timeline.clips.push(tail);
     renumberShots(p);
     return tail;
   }
   const who = beat ? Object.keys(beat.marks).filter((id) => p.characters.some((c) => c.id === id)) : [];
-  const clip: ShotClip = { id: uid("s"), kind: "shot", trackId: "t-cam", start: t, end: Math.min(beat?.end ?? t + 3, t + 3), label: "Wide", shotId: "", params: defaultParams("C1", { subjectIds: who.length ? who : p.characters.slice(0, 1).map((c) => c.id), part: "full" }) };
+  const params = defaultParams(who.length ? who : p.characters.slice(0, 1).map((c) => c.id), { size: "wide" });
+  const clip: ShotClip = { id: uid("s"), kind: "shot", trackId: "t-cam", start: t, end: Math.min(beat?.end ?? t + 3, t + 3), label: shotLabel(params), shotId: "", params };
   p.timeline.clips.push(clip);
   renumberShots(p);
   return clip;
@@ -79,6 +84,13 @@ export function splitClip(p: Project, id: string, t: number): string | null {
   if (!c || t <= c.start + 0.15 || t >= c.end - 0.15) return null;
   const right = { ...structuredClone(c), id: uid(c.kind[0]), start: t } as Clip;
   if (right.kind === "action") right.path = []; // the second half starts where the first ends
+  if (c.kind === "shot" && right.kind === "shot") {
+    const [head, rest] = splitKeys(c.params, (t - c.start) / Math.max(0.01, c.end - c.start));
+    c.params = head;
+    right.params = rest;
+    c.label = shotLabel(head);
+    right.label = shotLabel(rest);
+  }
   c.end = t;
   p.timeline.clips.push(right);
   renumberShots(p);

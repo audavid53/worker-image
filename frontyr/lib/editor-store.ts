@@ -47,3 +47,6 @@ export const useEditor = create<EditorState>((set) => ({
   setDrawPath: (drawPath) => set({ drawPath }),
   setPxPerSec: (pxPerSec) => set({ pxPerSec: Math.min(240, Math.max(16, pxPerSec)) }),
 }));
+
+// Development only: lets a capture script scrub the timeline (frames for side-by-side checks).
+if (typeof window !== "undefined" && process.env.NODE_ENV !== "production") (window as unknown as { __frontyrEditor?: typeof useEditor }).__frontyrEditor = useEditor;

@@ -2,11 +2,11 @@
 // Beat-scoped track lanes. The playhead moves with time: drag it (or tap the ruler) to scrub, and the
 // view follows it during playback. Scroll with the wheel (sideways when the lanes fit), a swipe, or by
 // dragging empty lane space with the mouse. Zoom with the − / + buttons, a pinch or ctrl + wheel.
-// Tap a clip to select it; tap empty lane space to deselect. Camera lanes are virtual ("cam:C1"…): the shots cut to that camera.
+// Tap a clip to select it; tap empty lane space to deselect. The camera lane holds every shot; a shot's camera keys show as ticks.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Cube, MagnifyingGlassMinus, MagnifyingGlassPlus, MapPin, Microphone, MusicNotes, Plus, SpeakerHigh, User, VideoCamera } from "@phosphor-icons/react";
 import { useEditor } from "@/lib/editor-store";
-import { CAMERA_PRESETS } from "@/lib/camera";
+import { CAMERA_COLOR, shotLabel } from "@/lib/camera";
 import type { Clip, Project, Track } from "@/lib/types";
 import { cn, formatTime } from "@/lib/utils";
 
@@ -25,14 +25,14 @@ function TrackIcon({ t }: { t: Track }) {
 }
 
 function clipColor(c: Clip, t: Track) {
-  if (c.kind === "shot") return CAMERA_PRESETS[c.params.camera].color;
+  if (c.kind === "shot") return CAMERA_COLOR;
   return t.color;
 }
 
-function clipText(c: Clip, project: Project) {
+function clipText(c: Clip) {
   switch (c.kind) {
     case "shot":
-      return `${c.shotId} · ${c.params.focus.subjectIds.map((id) => project.characters.find((x) => x.id === id)?.name.split(" ")[0] ?? id).join(", ")}`;
+      return `${c.shotId} · ${shotLabel(c.params)}`;
     case "dialogue":
       return `“${c.text}”`;
     default:
@@ -42,7 +42,7 @@ function clipText(c: Clip, project: Project) {
 
 /** Does this clip belong on this lane? */
 export function onLane(c: Clip, track: Track) {
-  if (track.id.startsWith("cam:")) return c.kind === "shot" && c.params.camera === track.refId;
+  if (track.group === "camera") return c.kind === "shot";
   return c.trackId === track.id;
 }
 
@@ -244,7 +244,7 @@ export function Tracks({
                     key={c.id}
                     clip={c}
                     color={clipColor(c, track)}
-                    text={clipText(c, project)}
+                    text={clipText(c)}
                     left={xOf(c.start)}
                     width={Math.max(6, (c.end - c.start) * pps)}
                     selected={selectedId === c.id}
@@ -321,6 +321,11 @@ function ClipBlock({ clip, color, text, left, width, selected, pps, onSelect, on
         touchAction: selected ? "none" : "auto",
       }}
     >
+      {clip.kind === "shot" && clip.params.keys.length > 1
+        ? clip.params.keys.map((k, i) => (
+            <span key={i} className="pointer-events-none absolute bottom-1 size-2 -translate-x-1/2 rotate-45 rounded-[2px] bg-white/90" style={{ left: `${Math.min(97, Math.max(3, k.at * 100))}%` }} />
+          ))
+        : null}
       <span className="truncate">{text}</span>
       {selected ? (
         <>

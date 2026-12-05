@@ -222,9 +222,9 @@ function CharacterSheet({ project, c, onClose }: { project: Project; c: Characte
         <div className="relative -mx-1 h-72 overflow-hidden rounded-[24px] bg-brand-50">
           {tab === "3d" ? (
             <>
-              <CharacterPreview blockout={c.blockout} model={c.model} motion={motion} />
+              <CharacterPreview blockout={c.blockout} model={c.model} color={c.color} bodies={project.bodies ?? "blocks"} motion={motion} />
               <div className="no-scrollbar absolute inset-x-2 bottom-2 flex gap-1 overflow-x-auto">
-                {ACTION_MOTIONS.slice(0, 9).map((m) => (
+                {ACTION_MOTIONS.map((m) => (
                   <Chip key={m} active={motion === m} color={c.color} onClick={() => setMotion(m)} className="bg-white/90 capitalize backdrop-blur">
                     {m}
                   </Chip>
@@ -262,42 +262,64 @@ function CharacterSheet({ project, c, onClose }: { project: Project; c: Characte
 
         <div className="space-y-2 rounded-[22px] bg-muted p-3">
           <p className="text-sm font-extrabold">Body</p>
-          <p className="text-xs text-muted-foreground">People use a rigged body from the library, so generated motion (UniMate) works on them. Pick Block-out for primitive shapes. Colours, height and build apply to either.</p>
-          <div className="grid grid-cols-5 gap-1.5">
-            {RIG_BODIES.map((b) => {
-              const on = (rigFor(c.blockout) ?? "none") === b.id;
-              return (
-                <button key={b.id} onClick={() => set((x) => ((x.blockout.rig = b.id), b.id !== "none" && (x.blockout.kind = "humanoid")))} className={cn("rounded-[14px] py-2 text-[11.5px] font-extrabold transition", on ? "text-white shadow" : "bg-white")} style={on ? { background: c.color } : { color: c.color }}>
-                  {b.label}
-                </button>
-              );
-            })}
-          </div>
-          <TripoModel project={project} c={c} />
+          <BodiesToggle project={project} />
+          <p className="text-xs text-muted-foreground">
+            {(project.bodies ?? "blocks") === "blocks"
+              ? "Blocks: jointed boxes, front red, sides green, back black, the top of the head in this character's colour. A video model reads which way everyone faces and swaps the boxes for the real cast."
+              : "Rigged: the character's generated model, or a rigged library body, so generated motion (UniMate) works on them. Anything without one stays as blocks."}
+          </p>
+          {(project.bodies ?? "blocks") === "rigged" ? (
+            <>
+              <div className="grid grid-cols-5 gap-1.5">
+                {RIG_BODIES.map((b) => {
+                  const on = (rigFor(c.blockout) ?? "none") === b.id;
+                  return (
+                    <button key={b.id} onClick={() => set((x) => ((x.blockout.rig = b.id), b.id !== "none" && (x.blockout.kind = "humanoid")))} className={cn("rounded-[14px] py-2 text-[11.5px] font-extrabold transition", on ? "text-white shadow" : "bg-white")} style={on ? { background: c.color } : { color: c.color }}>
+                      {b.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <TripoModel project={project} c={c} />
+              <div className="flex items-center gap-3 text-xs font-semibold">
+                <label className="flex items-center gap-2">
+                  Main <input type="color" value={c.blockout.color} onChange={(e) => set((x) => void (x.blockout.color = e.target.value))} className="size-8 rounded-lg" />
+                </label>
+                <label className="flex items-center gap-2">
+                  Accent <input type="color" value={c.blockout.accent} onChange={(e) => set((x) => void (x.blockout.accent = e.target.value))} className="size-8 rounded-lg" />
+                </label>
+              </div>
+            </>
+          ) : (
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              Head top <input type="color" value={c.color} onChange={(e) => set((x) => void (x.color = e.target.value))} className="size-8 rounded-lg" />
+            </label>
+          )}
           <Segmented value={c.blockout.kind} onChange={(v) => set((x) => void (x.blockout.kind = v))} options={BLOCKOUT_KINDS.map((k) => ({ value: k, label: k }))} />
           <Segmented value={c.blockout.build} onChange={(v) => set((x) => void (x.blockout.build = v))} options={(["slim", "average", "stocky"] as const).map((k) => ({ value: k, label: k }))} />
-          <div className="grid grid-cols-2 gap-2">
-            <Segmented value={c.blockout.head} onChange={(v) => set((x) => void (x.blockout.head = v))} options={(["sphere", "box", "capsule"] as const).map((k) => ({ value: k, label: k }))} />
-            <Segmented value={c.blockout.body} onChange={(v) => set((x) => void (x.blockout.body = v))} options={(["box", "capsule", "cylinder"] as const).map((k) => ({ value: k, label: k }))} />
-          </div>
           <label className="flex items-center gap-3 text-xs font-semibold">
             Height {c.blockout.height.toFixed(2)} m
             <input type="range" min={0.4} max={2.6} step={0.05} value={c.blockout.height} onChange={(e) => set((x) => void (x.blockout.height = Number(e.target.value)))} className="flex-1 accent-[var(--brand-500)]" />
           </label>
-          <div className="flex items-center gap-3 text-xs font-semibold">
-            <label className="flex items-center gap-2">
-              Main <input type="color" value={c.blockout.color} onChange={(e) => set((x) => void (x.blockout.color = e.target.value))} className="size-8 rounded-lg" />
-            </label>
-            <label className="flex items-center gap-2">
-              Accent <input type="color" value={c.blockout.accent} onChange={(e) => set((x) => void (x.blockout.accent = e.target.value))} className="size-8 rounded-lg" />
-            </label>
-            <label className="flex items-center gap-2">
-              Eyes <input type="number" min={0} max={5} value={c.blockout.eyes} onChange={(e) => set((x) => void (x.blockout.eyes = Number(e.target.value)))} className="h-8 w-14 rounded-lg border border-border px-2" />
-            </label>
-          </div>
         </div>
       </div>
     </Sheet>
+  );
+}
+
+/** Blocks (default) or rigged bodies, for the whole project. */
+export function BodiesToggle({ project, className }: { project: Project; className?: string }) {
+  const update = useProjects((s) => s.update);
+  return (
+    <Segmented
+      className={className}
+      value={project.bodies ?? "blocks"}
+      onChange={(v) => update(project.id, (d) => void (d.bodies = v === "blocks" ? undefined : v))}
+      options={[
+        { value: "blocks", label: "Blocks" },
+        { value: "rigged", label: "Rigged" },
+      ]}
+    />
   );
 }
 

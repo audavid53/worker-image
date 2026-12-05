@@ -20,7 +20,7 @@ export function promptPack(project: Project, origin = ""): { name: string; bytes
     const beat = project.timeline.beats.find((b) => b.id === s.beatId);
     const dir = `prompts/${pad(i + 1)}-${slug(beat?.title ?? "sequence")}`;
     for (const m of VIDEO_MODELS) files.push({ name: `${dir}/${m.id}.txt`, data: compilePrompt(project, s, m.id) + "\n" });
-    const shots = shotsInRange(project, s.start, s.end).map((sh) => `${sh.shotId} ${sh.start.toFixed(1)}–${sh.end.toFixed(1)}s  ${describeCamera(sh.params, (id) => subjectName(project, id))}`);
+    const shots = shotsInRange(project, s.start, s.end).map((sh) => `${sh.shotId} ${sh.start.toFixed(1)}–${sh.end.toFixed(1)}s  ${describeCamera(sh, (id) => subjectName(project, id))}`);
     files.push({ name: `${dir}/shots.txt`, data: shots.join("\n") + "\n" });
   });
 
@@ -28,7 +28,7 @@ export function promptPack(project: Project, origin = ""): { name: string; bytes
   segments.forEach((s, i) => {
     const beat = project.timeline.beats.find((b) => b.id === s.beatId);
     const shots = shotsInRange(project, s.start, s.end);
-    rows.push([pad(i + 1), csv(beat?.title), s.start.toFixed(2), s.end.toFixed(2), (s.end - s.start).toFixed(2), csv(shots.map((x) => x.shotId).join(" ")), csv([...new Set(shots.map((x) => x.params.camera))].join(" ")), csv(abs(s.previzUrl)), csv(abs(s.videoUrl))].join(","));
+    rows.push([pad(i + 1), csv(beat?.title), s.start.toFixed(2), s.end.toFixed(2), (s.end - s.start).toFixed(2), csv(shots.map((x) => x.shotId).join(" ")), csv(shots.map((x) => x.label).join(" | ")), csv(abs(s.previzUrl)), csv(abs(s.videoUrl))].join(","));
   });
   files.push({ name: "shotlist.csv", data: rows.join("\n") + "\n" });
 

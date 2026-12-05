@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { idbStorage } from "./idb";
 import type { Project } from "./types";
+import { migrateProject } from "./migrate";
 
 interface ProjectsState {
   projects: Record<string, Project>;
@@ -18,7 +19,7 @@ export const useProjects = create<ProjectsState>()(
     (set, get) => ({
       projects: {},
       hydrated: false,
-      put: (p) => set((s) => ({ projects: { ...s.projects, [p.id]: { ...p, updatedAt: new Date().toISOString() } } })),
+      put: (p) => set((s) => ({ projects: { ...s.projects, [p.id]: { ...migrateProject(p), updatedAt: new Date().toISOString() } } })),
       update: (id, fn) => {
         const cur = get().projects[id];
         if (!cur) return;
@@ -36,7 +37,13 @@ export const useProjects = create<ProjectsState>()(
     }),
     {
       name: "frontyr-projects",
-      version: 1,
+      // v2: keyed camera and the short motion list (lib/migrate.ts).
+      version: 2,
+      migrate: (state) => {
+        const s = state as { projects?: Record<string, Project> };
+        for (const p of Object.values(s.projects ?? {})) migrateProject(p);
+        return s as { projects: Record<string, Project> };
+      },
       storage: createJSONStorage(() => idbStorage),
       partialize: (s) => ({ projects: s.projects }),
       onRehydrateStorage: () => () => useProjects.setState({ hydrated: true }),
