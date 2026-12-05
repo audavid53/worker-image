@@ -23,7 +23,8 @@ export function buildSegments(project: Project, chunk: number, previous: RenderS
   const out: RenderSegment[] = [];
   const keep = (s: RenderSegment) => {
     const old = previous.find((p) => Math.abs(p.start - s.start) < 0.05 && Math.abs(p.end - s.end) < 0.05);
-    out.push(old ? { ...s, videoUrl: old.videoUrl, note: old.note } : s);
+    // Keep everything recorded on the segment (video, previz, first frame, running job, note); only its timing is rebuilt.
+    out.push(old ? { ...old, ...s } : s);
   };
   for (const beat of project.timeline.beats) {
     const shots = shotsInRange(project, beat.start, beat.end).map((s) => ({ ...s, start: Math.max(s.start, beat.start), end: Math.min(s.end, beat.end) }));

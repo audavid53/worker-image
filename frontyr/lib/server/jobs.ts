@@ -43,6 +43,13 @@ export async function getJobAny(id: string): Promise<JobRow | null> {
   return (data as JobRow | null) ?? null;
 }
 
+/** A user's renders for one project, newest first (the render library). */
+export async function listJobs(userId: string, projectId: string, limit = 60): Promise<JobRow[]> {
+  const { data, error } = await must().from("video_jobs").select(COLS).eq("user_id", userId).eq("project_id", projectId).order("created_at", { ascending: false }).limit(limit);
+  dbError(error);
+  return (data ?? []) as JobRow[];
+}
+
 export async function getJobByKey(userId: string, key: string): Promise<JobRow | null> {
   const { data, error } = await must().from("video_jobs").select(COLS).eq("user_id", userId).eq("request_key", key).maybeSingle();
   dbError(error);

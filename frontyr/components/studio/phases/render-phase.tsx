@@ -26,6 +26,7 @@ import {
   VideoCamera,
   X,
   Image as ImageIcon,
+  Stack,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Chip, Segmented } from "@/components/ui/chip";
@@ -48,7 +49,13 @@ import { SequencePlayer } from "../render/sequence-player";
 import { recordPreview } from "../render/recorder";
 
 type Sel = { kind: "seg" | "text" | "music"; id: string } | null;
-type PanelId = "generate" | "prompt" | "chunk" | "style" | "text" | "volume" | "export" | null;
+type PanelId = "generate" | "prompt" | "chunk" | "style" | "text" | "volume" | "export" | "library" | null;
+/** A render as the server keeps it: the library lists every one, so no paid render is ever lost. */
+type LibraryJob = VideoJob & { segmentId: string; videoUrl: string | null };
+const elapsed = (iso: string) => {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 const TEXT_COLORS = ["#ffffff", "#facc15", "#7ab82b", "#3ba7f5", "#f25ca2", "#ff7a59", "#16210c"];
 
@@ -134,6 +141,41 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   const patchText = (id: string, fn: (x: TextOverlay) => void) => update(project.id, (d) => fn((d.render.texts ??= []).find((x) => x.id === id)!));
   const patchMusic = (id: string, fn: (x: MusicClip) => void) => update(project.id, (d) => fn((d.render.music ??= []).find((x) => x.id === id)!));
 
+  /* ── Render library (server) ── */
+  const [library, setLibrary] = useState<LibraryJob[] | null>(null);
+  const loadLibrary = async () => {
+    try {
+      const r = await api<{ jobs: LibraryJob[] }>(`/api/video/jobs?projectId=${encodeURIComponent(project.id)}`);
+      setLibrary(r.jobs);
+      return r.jobs;
+    } catch {
+      setLibrary((cur) => cur ?? []);
+      return [];
+    }
+  };
+  // Pick up renders the project lost track of (closed tab, another device, an older build): a clip with no video
+  // gets its newest finished render; a clip with nothing running gets its running job back, so progress shows.
+  const adoptFromLibrary = (jobs: LibraryJob[]) => {
+    const toJob = (j: LibraryJob): VideoJob => ({ id: j.id, model: j.model, status: j.status, credits: j.credits, refunded: j.refunded, error: j.error, createdAt: j.createdAt });
+    const plan = segments.flatMap((s) => {
+      if (s.videoUrl || pending(s)) return [];
+      const latest = jobs.find((j) => j.segmentId === s.id && (j.status === "queued" || j.status === "running" || (j.status === "succeeded" && j.videoUrl)));
+      return latest ? [{ id: s.id, patch: { job: toJob(latest), ...(latest.status === "succeeded" && latest.videoUrl ? { videoUrl: latest.videoUrl } : {}) } }] : [];
+    });
+    if (!plan.length) return;
+    update(project.id, (d) => {
+      const all = buildSegments(d, d.render.chunk, d.render.segments);
+      d.render.segments = all.map((s) => ({ ...s, ...(plan.find((x) => x.id === s.id)?.patch ?? {}) }));
+    });
+    const found = plan.filter((x) => x.patch.videoUrl).length;
+    if (found) toast(`Found ${found} finished render${found > 1 ? "s" : ""} in your library and put ${found > 1 ? "them" : "it"} on the timeline.`, "success");
+  };
+  useEffect(() => {
+    const t = setTimeout(() => void loadLibrary().then(adoptFromLibrary), 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+
   /* ── Poll running video jobs ── */
   const running = segments.filter((s) => pending(s));
   const runningKey = running.map((s) => s.job!.id).join(",");
@@ -145,7 +187,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
           const r = await api<{ job: { status: VideoJob["status"]; videoUrl: string | null; error?: string; refunded?: boolean } }>(`/api/video/jobs/${s.job!.id}`);
           if (r.job.status !== s.job!.status || r.job.videoUrl) {
             saveSegment(s.id, { job: { ...s.job!, status: r.job.status, error: r.job.error, refunded: r.job.refunded }, ...(r.job.videoUrl ? { videoUrl: r.job.videoUrl } : {}) });
-            if (r.job.status === "succeeded") toast("A sequence finished rendering", "success");
+            if (r.job.status === "succeeded") (toast("A sequence finished rendering and replaced its previz", "success"), loadLibrary());
             if (r.job.status === "failed" || r.job.status === "cancelled") toast(`Render ${r.job.status}. Credits refunded. ${r.job.error ?? ""}`, "error");
           }
         } catch {
@@ -155,6 +197,12 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     }, 6000);
     return () => clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runningKey]);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!runningKey) return;
+    const iv = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(iv);
   }, [runningKey]);
 
   /* ── Actions ── */
@@ -232,7 +280,8 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
       setPanel(null);
       if (r.job.status === "failed") toast(`${genInfo.label} refused the request. Credits refunded. ${r.job.error ?? ""}`, "error");
       else if (r.job.status === "needs_review") toast(r.job.error ?? "Submission could not be confirmed. Check the provider dashboard before retrying.", "error");
-      else toast(`Rendering with ${genInfo.label}: ${r.job.credits} credits.`, "success");
+      else toast(`Rendering with ${genInfo.label}: ${r.job.credits} credits. It replaces the previz when it's done.`, "success");
+      loadLibrary();
     } catch (e) {
       toast(e instanceof Error ? e.message : "Generation failed", "error");
     } finally {
@@ -316,7 +365,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
         lane: "video",
         start: s.start,
         end: s.end,
-        label: s.videoUrl ? `#${i + 1} ${beat?.title ?? ""}` : `#${i + 1} ${beat?.title ?? ""} · previz`,
+        label: pending(s) ? `#${i + 1} ${beat?.title ?? ""} · rendering ${elapsed(s.job!.createdAt)}` : s.videoUrl ? `#${i + 1} ${beat?.title ?? ""}` : `#${i + 1} ${beat?.title ?? ""} · previz`,
         color: s.videoUrl ? "#16b8a6" : (beat?.color ?? "#7ab82b"),
         striped: !s.videoUrl,
         thumb: s.frameUrl,
@@ -338,6 +387,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     tools = [
       { id: "gen", label: "Generate", icon: MagicWand, color: "#16b8a6", active: panel === "generate", onClick: () => toggle("generate") },
       { id: "prompt", label: "Prompt", icon: FilmSlate, color: "#3ba7f5", active: panel === "prompt", onClick: () => toggle("prompt") },
+      { id: "library", label: "Library", icon: Stack, color: "#16b8a6", active: panel === "library", onClick: () => (loadLibrary(), toggle("library")) },
       { id: "previz", label: "Capture previz", icon: Record, color: "#ff7a59", disabled: !!busy, onClick: () => capturePreviz(seg) },
       { id: "replace", label: "Replace", icon: UploadSimple, color: "#8b6cf6", onClick: () => videoInput.current?.click() },
       ...(seg.videoUrl ? [{ id: "rm", label: "Back to previz", icon: Trash, danger: true, onClick: () => saveSegment(seg.id, { videoUrl: undefined }) } as Tool] : []),
@@ -357,6 +407,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   } else {
     tools = [
       { id: "chunk", label: `≤ ${chunk}s cuts`, icon: FilmStrip, color: "#16b8a6", active: panel === "chunk", onClick: () => toggle("chunk") },
+      { id: "library", label: "Library", icon: Stack, color: "#16b8a6", active: panel === "library", onClick: () => (loadLibrary(), toggle("library")) },
       { id: "capall", label: "Capture all", icon: Record, color: "#ff7a59", disabled: !!busy || segments.every((x) => x.previzUrl), onClick: captureAll },
       { id: "music", label: "Music", icon: MusicNotes, color: "#8b6cf6", onClick: () => musicInput.current?.click() },
       { id: "text", label: "Text", icon: TextAa, color: "#f25ca2", onClick: addText },
@@ -369,7 +420,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   const segSeconds = seg ? clipSeconds(seg.end - seg.start) : chunk;
   const tooLong = !!seg && seg.end - seg.start > MAX_CLIP_SECONDS + 0.05;
   const cost = Math.ceil(perSecond(genModel, videoMode) * segSeconds - 1e-9);
-  const panelTitle: Record<string, string> = { generate: "Generate this sequence", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Text overlay", volume: "Music volume", export: "Export ready" };
+  const panelTitle: Record<string, string> = { generate: "Generate this sequence", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Text overlay", volume: "Music volume", export: "Export ready", library: "Render library" };
 
   return (
     <div className="flex h-dvh flex-col bg-background">
@@ -384,6 +435,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
           <p className="truncate text-[15px] font-extrabold leading-tight">Render</p>
           <p className="text-[10.5px] font-bold text-muted-foreground">
             {segments.filter((s) => s.videoUrl).length}/{segments.length} sequences generated
+            {running.length ? ` · ${running.length} rendering` : ""}
           </p>
         </div>
         <span className="flex h-10 items-center gap-1.5 rounded-full bg-[#16210c] px-3 text-sm font-extrabold text-white">
@@ -491,6 +543,56 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
                 {pending(seg) ? "Rendering…" : `Generate ${segSeconds}s · ${cost} credits`}
               </Button>
               {!credits.video ? <p className="text-center text-[11px] text-muted-foreground">Video needs Google sign-in plus Supabase and a MiniMax or Replicate key on the server. Until then, copy the prompt or replace with your own render.</p> : null}
+            </div>
+          ) : null}
+          {panel === "library" ? (
+            <div className="max-h-[42dvh] space-y-2 overflow-y-auto">
+              {!library ? (
+                <p className="text-sm font-bold text-muted-foreground">Loading your renders…</p>
+              ) : library.length === 0 ? (
+                <p className="text-sm font-bold text-muted-foreground">No renders yet. Select a sequence and tap Generate.</p>
+              ) : (
+                library.map((j) => {
+                  const i = segments.findIndex((x) => x.id === j.segmentId);
+                  const target = segments[i];
+                  const inUse = !!j.videoUrl && target?.videoUrl === j.videoUrl;
+                  const busyJob = j.status === "queued" || j.status === "running";
+                  return (
+                    <div key={j.id} className="flex items-center gap-3 rounded-2xl bg-muted/60 p-2">
+                      {j.videoUrl ? (
+                        <video src={j.videoUrl} className="h-16 w-28 shrink-0 rounded-xl bg-black object-cover" muted playsInline preload="metadata" controls />
+                      ) : (
+                        <div className="grid h-16 w-28 shrink-0 place-items-center rounded-xl bg-[#16210c] text-white">{busyJob ? <CircleNotch weight="bold" className="size-5 animate-spin" /> : <X weight="bold" className="size-5" />}</div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13px] font-extrabold">
+                          {i >= 0 ? `#${i + 1} ${project.timeline.beats.find((b) => b.id === target.beatId)?.title ?? ""}` : "Sequence no longer in the cut"}
+                        </p>
+                        <p className="truncate text-[11px] font-bold text-muted-foreground">
+                          {VIDEO_OPTIONS[videoOption(j.model)].label} · {j.credits} cr · {new Date(j.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                        </p>
+                        <p className={cn("text-[11px] font-extrabold", j.status === "succeeded" ? "text-[#0d9488]" : busyJob ? "text-[#3ba7f5]" : "text-red-600")}>
+                          {busyJob ? `Rendering · ${elapsed(j.createdAt)}` : j.status === "succeeded" ? "Done" : `${j.status}${j.refunded ? " · refunded" : ""}${j.error ? ` · ${j.error}` : ""}`}
+                        </p>
+                      </div>
+                      {j.videoUrl && (seg ?? target) ? (
+                        <Button
+                          size="sm"
+                          variant={inUse ? "secondary" : "primary"}
+                          disabled={inUse && !seg}
+                          onClick={() => {
+                            const to = seg ?? target!;
+                            saveSegment(to.id, { videoUrl: j.videoUrl! });
+                            toast(`Using this render for #${segments.indexOf(to) + 1}`, "success");
+                          }}
+                        >
+                          {inUse && (!seg || seg.id === target?.id) ? "In use" : seg ? "Use here" : "Use"}
+                        </Button>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
             </div>
           ) : null}
           {panel === "prompt" && seg ? (

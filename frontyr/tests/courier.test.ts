@@ -79,4 +79,13 @@ describe("Night Courier sample", () => {
       for (const r of refs) expect(existsSync(`public${r.url}`), r.url).toBe(true);
     }
   });
+
+  it("keeps a clip's previz, first frame and running job when the cut is rebuilt", () => {
+    const first = buildSegments(p, 15);
+    const job = { id: "vj_x", model: "h3-768", status: "running" as const, credits: 48, createdAt: new Date().toISOString() };
+    const saved = first.map((s, i) => (i === 0 ? { ...s, previzUrl: "/media/u/video/a.mp4", frameUrl: "/media/u/image/a.jpg", job } : s));
+    const again = buildSegments(p, 15, saved);
+    expect(again[0]).toMatchObject({ previzUrl: "/media/u/video/a.mp4", frameUrl: "/media/u/image/a.jpg", job });
+    expect(again[0].id).toBe(first[0].id);
+  });
 });
