@@ -175,8 +175,34 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     }
   };
 
+  // Every segment still without a recorded previz, one after another (each records in real time).
+  const captureAll = async () => {
+    for (const s of segments.filter((x) => !x.previzUrl)) await capturePreviz(s);
+  };
+
   // Characters, the set picture nearest each shot's camera, the beat/shot look and the style frame.
   const references = (s: RenderSegment) => segmentReferences(project, s);
+
+  // Bundled sample pictures (/samples/...) are not uploads, and providers fetch only uploads: copy each to the user's
+  // storage once, point the project at the copy, and send that.
+  const adoptBundled = async (refs: PromptRef[]): Promise<PromptRef[]> => {
+    const bundled = [...new Set(refs.map((r) => r.url).filter((u) => u.startsWith("/samples/")))];
+    if (!bundled.length) return refs;
+    const copies = new Map<string, string>();
+    for (const u of bundled) {
+      const blob = await (await fetch(u)).blob();
+      const up = await uploadFile(new File([blob], u.split("/").pop() ?? "reference.jpg", { type: blob.type || "image/jpeg" }), "image");
+      if (!up.local) copies.set(u, up.url);
+    }
+    if (copies.size)
+      update(project.id, (d) => {
+        const swap = (o: { imageUrl?: string }) => void (o.imageUrl && copies.has(o.imageUrl) && (o.imageUrl = copies.get(o.imageUrl)));
+        d.characters.forEach(swap);
+        d.environments.forEach(swap);
+        swap(d.style);
+      });
+    return refs.map((r) => ({ ...r, url: copies.get(r.url) ?? r.url }));
+  };
 
   const generate = async (s: RenderSegment) => {
     setBusy(`gen:${s.id}`);
@@ -188,7 +214,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
       const sendVideo = !frameMode && !!genInfo.video && uploaded(s.previzUrl);
       // The prompt names the pictures in the order they are sent, so build that list once.
       const frame: PromptRef[] = !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: s.frameUrl!, kind: "frame" }] : [];
-      const sent = frameMode ? frame : [...frame, ...references(s).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
+      const sent = frameMode ? frame : [...frame, ...(await adoptBundled(references(s))).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
       const r = await api<{ job: VideoJob }>("/api/video/generate", {
         projectId: project.id,
         segmentId: s.id,
@@ -331,6 +357,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   } else {
     tools = [
       { id: "chunk", label: `≤ ${chunk}s cuts`, icon: FilmStrip, color: "#16b8a6", active: panel === "chunk", onClick: () => toggle("chunk") },
+      { id: "capall", label: "Capture all", icon: Record, color: "#ff7a59", disabled: !!busy || segments.every((x) => x.previzUrl), onClick: captureAll },
       { id: "music", label: "Music", icon: MusicNotes, color: "#8b6cf6", onClick: () => musicInput.current?.click() },
       { id: "text", label: "Text", icon: TextAa, color: "#f25ca2", onClick: addText },
       { id: "style", label: "Prompt style", icon: VideoCamera, color: "#3ba7f5", active: panel === "style", onClick: () => toggle("style") },

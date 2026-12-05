@@ -8,7 +8,7 @@ import { HttpError } from "@/lib/server/errors";
 let client: OpenAI | null = null;
 export function openai(): OpenAI {
   if (!env.openaiKey) throw new HttpError(501, "AI is not configured (OPENAI_API_KEY).");
-  if (!client) client = new OpenAI({ apiKey: env.openaiKey, maxRetries: 2, timeout: 120_000 });
+  if (!client) client = new OpenAI({ apiKey: env.openaiKey, maxRetries: 1, timeout: 140_000 }); // two tries stay inside a route's 300 s limit, so a failed call is still refunded
   return client;
 }
 
@@ -23,6 +23,9 @@ export async function structured<T extends z.ZodType>(opts: {
   images?: ImageInput[];
   fast?: boolean;
   effort?: "minimal" | "low" | "medium" | "high";
+  /** Per-attempt timeout and retries, for calls that must finish well inside the route's limit. */
+  timeoutMs?: number;
+  retries?: number;
 }): Promise<z.infer<T>> {
   const content: OpenAI.Responses.ResponseInputContent[] = [{ type: "input_text", text: opts.input }];
   for (const img of opts.images ?? []) content.push({ type: "input_image", image_url: img.url, detail: "auto" });
@@ -33,7 +36,7 @@ export async function structured<T extends z.ZodType>(opts: {
       input: [{ role: "user", content }],
       reasoning: { effort: opts.effort ?? (opts.fast ? "low" : "medium") },
       text: { format: zodTextFormat(opts.schema, opts.name) },
-    });
+    }, { timeout: opts.timeoutMs, maxRetries: opts.retries });
     if (!res.output_parsed) throw new HttpError(502, "The model returned no structured output.");
     return res.output_parsed as z.infer<T>;
   } catch (e) {

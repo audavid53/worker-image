@@ -7,7 +7,7 @@ import { BEAT_COLORS, k, obj, type Act } from "./samples";
 import type { Beat, CameraKey, Character, Clip, Environment, Mark, PathPoint, Project, ScriptBeat, ScriptBlock, StyleCard, Track } from "./types";
 
 /** Bump when the sample changes: stored copies of an older sample are replaced on open. */
-export const COURIER_SAMPLE_VERSION = 5;
+export const COURIER_SAMPLE_VERSION = 6;
 export const COURIER_SAMPLE_ID = "sample-night-courier";
 
 /* ───────────────────────── Cast ───────────────────────── */
@@ -226,6 +226,10 @@ function courierScript(): ScriptBeat[] {
   ];
 }
 
+/** Reference pictures bundled with the sample (Seedream 5.5, from each prompt): character turnarounds, set plates, a style frame. */
+const samplePicture = (name: string) => `${SAMPLE_PICTURES}/${name}.jpg`;
+export const SAMPLE_PICTURES = "/samples/night-courier";
+
 function courierStyle(): StyleCard {
   return {
     name: "Neon-noir live action",
@@ -241,8 +245,8 @@ function courierStyle(): StyleCard {
 /* ───────────────────────── Project ───────────────────────── */
 
 export function nightCourierProject(): Project {
-  const characters = courierCharacters();
-  const environments = [marketSet(), highwaySet(), dropshipSet(), garageSet()];
+  const characters = courierCharacters().map((c) => ({ ...c, imageUrl: samplePicture(c.id) }));
+  const environments = [marketSet(), highwaySet(), dropshipSet(), garageSet()].map((e) => ({ ...e, imageUrl: samplePicture(e.id) }));
   const script = courierScript();
   const clips: Clip[] = [];
   const tracks: Track[] = [];
@@ -427,7 +431,7 @@ export function nightCourierProject(): Project {
     createdAt: now,
     updatedAt: now,
     phase: "timeline",
-    approved: { script: true, cast: true, environment: true },
+    approved: { script: true, cast: true, environment: true, timeline: true }, // Render is open: the sample is ready to generate
     story: {
       logline: "A courier, a driver and two troopers move one parcel across a city in a single night.",
       premise: "Kai picks up a parcel and races it through the night market. Rin carries the case through gridlocked traffic until a van cuts her off. Two troopers ride a dropship over the city. Rin ditches the car and walks into a garage.",
@@ -437,10 +441,12 @@ export function nightCourierProject(): Project {
     },
     outline: script.map((b, i) => ({ id: `o${i + 1}`, sequence: b.sequence, beat: b.title, summary: b.summary })),
     script,
-    style: courierStyle(),
+    style: { ...courierStyle(), imageUrl: samplePicture("style") },
     characters,
     environments,
     timeline: { duration: 97, beats, tracks, clips },
-    render: { chunk: 30, model: "seedance", videoMode: "reference", segments: [] },
+    // Providers render 4–15 s a clip, so each oner is cut into two segments. MiniMax H3 takes the block-out video plus
+    // up to nine pictures and accepts photoreal character sheets (Seedance refuses pictures that look like real people).
+    render: { chunk: 15, model: "minimax", genModel: "h3-768", videoMode: "reference", segments: [] },
   };
 }

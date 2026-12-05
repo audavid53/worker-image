@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { nightCourierProject } from "@/lib/sample-courier";
 import { SAMPLES, refreshedSample } from "@/lib/sample-registry";
 import { solveCamera } from "@/lib/camera";
-import { buildSegments, compilePrompt, referenceLines } from "@/lib/render";
+import { buildSegments, compilePrompt, referenceLines, segmentReferences } from "@/lib/render";
+import { existsSync } from "node:fs";
+import { MAX_CLIP_SECONDS, videoOption } from "@/lib/video-options";
 import { leanAt, subjectAt, trackOf } from "@/lib/scene-state";
 import type { ShotClip } from "@/lib/types";
 
@@ -61,5 +63,20 @@ describe("Night Courier sample", () => {
     expect(SAMPLES.map((s) => s.id)).toContain(p.id);
     expect(refreshedSample(p.id, { ...p, sampleVersion: 0 })).toBeDefined();
     expect(refreshedSample(p.id, p)).toBeUndefined();
+  });
+
+  it("is ready for an AI video test: clips within the provider limit, each with its pictures", () => {
+    expect(videoOption(p.render.genModel)).toBe("h3-768");
+    const segs = buildSegments(p, p.render.chunk);
+    expect(segs).toHaveLength(8);
+    for (const seg of segs) {
+      expect(seg.end - seg.start).toBeLessThanOrEqual(MAX_CLIP_SECONDS + 1e-6);
+      const refs = segmentReferences(p, seg);
+      expect(refs.some((r) => r.kind === "character")).toBe(true);
+      expect(refs.some((r) => r.kind === "set")).toBe(true);
+      expect(refs.some((r) => r.kind === "style")).toBe(true);
+      expect(refs.length).toBeLessThanOrEqual(9);
+      for (const r of refs) expect(existsSync(`public${r.url}`), r.url).toBe(true);
+    }
   });
 });

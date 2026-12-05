@@ -12,6 +12,7 @@ import { schedulePush } from "@/lib/sync";
 import { isSample, refreshedSample } from "@/lib/sample-registry";
 import { PHASES, type PhaseId, type Project, type Timeline } from "@/lib/types";
 import { api } from "@/lib/api";
+import { buildTimeline } from "@/lib/build-timeline";
 import { formatTime } from "@/lib/utils";
 import { ScriptPhase } from "./phases/script-phase";
 import { CastPhase } from "./phases/cast-phase";
@@ -78,14 +79,28 @@ export function Workspace({ id }: { id: string }) {
     if (phase === "environment" && project.timeline.clips.length === 0) {
       setBusy(true);
       try {
-        const r = await api<{ offline: boolean; data: Timeline }>("/api/ai/timeline", { script: project.script, characters: project.characters, environments: project.environments });
+        const input = { script: project.script, characters: project.characters, environments: project.environments };
+        // If the AI call fails (timeout, network, credits), draft the timeline from the script here so the project still moves on.
+        const r = await api<{ offline: boolean; fallback?: boolean; data: Timeline }>("/api/ai/timeline", input).catch((e: unknown) => ({
+          offline: true,
+          fallback: true,
+          error: e instanceof Error ? e.message : String(e),
+          data: buildTimeline(input),
+        }));
         update(id, (d) => {
           d.timeline = r.data;
           d.approved.environment = true;
           d.phase = "timeline";
         });
         setEditorOpen(true);
-        toast(r.offline ? "Timeline drafted from the script (offline)." : "Timeline blocked out — every action, line and shot is laid out.", "success");
+        toast(
+          r.fallback
+            ? `The AI director didn't answer in time${"error" in r && r.error ? ` (${r.error})` : ""}, so the timeline was drafted from the script. Edit it in Direct.`
+            : r.offline
+              ? "Timeline drafted from the script (offline)."
+              : "Timeline blocked out — every action, line and shot is laid out.",
+          r.fallback ? "info" : "success",
+        );
       } catch (e) {
         toast(e instanceof Error ? e.message : "Could not build the timeline", "error");
       } finally {
