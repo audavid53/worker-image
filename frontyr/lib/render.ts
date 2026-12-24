@@ -1,5 +1,6 @@
 // Phase 5: split the film into render segments (≤ 10/15/30 s, cut on shot boundaries) and compile
 // each segment's timeline data into a prompt for a chosen video model.
+import { sheetPicture } from "./world";
 import { cameraMoments, cameraTags, describeCamera, solveCamera } from "./camera";
 import { beatAt, environmentForBeat, lookupAt, subjectAt, subjectName, aspectRatio, subjectsInBeat, trackOf } from "./scene-state";
 import type { ActionClip, Beat, DialogueClip, Environment, PlateCamera, Project, RenderSegment, ShotClip, SoundClip, VideoModel, Vec3 } from "./types";
@@ -260,6 +261,8 @@ export interface PromptRef {
   kind: "frame" | "character" | "set" | "look" | "style";
   /** Set pictures: the camera the picture was taken from. */
   plate?: PlateCamera;
+  /** Characters: a three-panel sheet (lib/world.ts SHEET), not a single view. */
+  sheet?: boolean;
 }
 
 export function shotCameraAt(project: Project, shot: ShotClip | undefined, t: number) {
@@ -291,8 +294,9 @@ export function segmentReferences(project: Project, segment: RenderSegment): Pro
   const firstShot = shotsInRange(project, segment.start, segment.end)[0];
   const refs: PromptRef[] = [];
   for (const c of project.characters) {
-    const url = c.imageUrl ?? c.refUrl;
-    if (url && d.characters.some((x) => x.name === c.name)) refs.push({ label: c.name, url, kind: "character" });
+    const sheet = sheetPicture(c);
+    const url = sheet ?? c.imageUrl ?? c.refUrl;
+    if (url && d.characters.some((x) => x.name === c.name)) refs.push({ label: c.name, url, kind: "character", ...(sheet ? { sheet: true } : {}) });
   }
   const set = nearestSetPicture(env, shotCameraAt(project, firstShot, Math.max(segment.start, firstShot?.start ?? 0) + 0.01));
   if (set) refs.push({ label: set.name, url: set.url, kind: "set", plate: set.plate });
@@ -479,10 +483,12 @@ const REF_KIND: Record<PromptRef["kind"], string> = {
   style: "the overall style",
 };
 
+const SHEET_WORDS = " (one person in three views: the outfit from the front with the head left out, the outfit from behind, and the face close up; take the face from the close-up and never show the panels)";
+
 /** The reference pictures and the previz, named the way the studio writes them (@Image1, @Video1). */
 export function referenceLines(refs: PromptRef[], video: boolean, detailed: boolean, blocks: boolean | string = true): string[] {
   const out: string[] = [];
-  if (refs.length) out.push(`References: ${refs.map((r, i) => `@Image${i + 1} is ${r.kind === "character" ? `${r.label}'s ${REF_KIND.character}` : r.kind === "set" ? `${REF_KIND.set} (${r.label})` : REF_KIND[r.kind]}`).join("; ")}.`);
+  if (refs.length) out.push(`References: ${refs.map((r, i) => `@Image${i + 1} is ${r.kind === "character" ? `${r.label}'s ${REF_KIND.character}${r.sheet ? SHEET_WORDS : ""}` : r.kind === "set" ? `${REF_KIND.set} (${r.label})` : REF_KIND[r.kind]}`).join("; ")}.`);
   if (video)
     out.push(
       detailed
@@ -523,6 +529,8 @@ export interface CompileOptions {
   video?: boolean;
   /** First-frame mode: only the block-out's first frame is sent; the words carry the rest. */
   frame?: boolean;
+  /** The first frame was already drawn over with the final look. */
+  drawn?: boolean;
   /** Words-only mode: nothing of the animatic is sent, so the words must carry all of it. */
   words?: boolean;
   /** The most characters the model takes (default: the usual limit of that prompt style). */
@@ -532,6 +540,8 @@ export interface CompileOptions {
 /** What the model is told in first-frame mode. */
 export const FRAME_LINE =
   "The video starts exactly on the given first frame, a 3D block-out of this shot: keep its composition, camera, lens and where everyone stands, restyle the placeholder shapes into the characters and set described here, and animate everyone naturally as described.";
+
+const DRAWN_LINE = "The video starts exactly on the given first frame, which is already finished: keep its characters, place, look, composition and camera position, and carry on from there as described.";
 
 /** Where the app will draw on top of this sequence, so the model leaves it calm. Never says what is drawn: a model told about words tries to write them. */
 export function roomLines(project: Project, seg: Pick<RenderSegment, "start" | "end">): string[] {
@@ -613,7 +623,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
   const refs = opts.refs ?? segmentReferences(project, segment);
   const video = !opts.words && (opts.video ?? !!segment.previzUrl);
   const blocks = project.engine === "scenes" ? SCENE_LEGEND : (project.bodies ?? "blocks") === "blocks";
-  const refLines = opts.frame ? [FRAME_LINE, ...(blocks ? [typeof blocks === "string" ? blocks : BLOCK_LEGEND] : [])] : referenceLines(refs, video, d.shots.every((s) => s.detailed), blocks);
+  const refLines = opts.frame && opts.drawn ? [DRAWN_LINE] : opts.frame ? [FRAME_LINE, ...(blocks ? [typeof blocks === "string" ? blocks : BLOCK_LEGEND] : [])] : referenceLines(refs, video, d.shots.every((s) => s.detailed), blocks);
   const room = roomLines(project, segment);
   const baseLighting = env?.lighting ?? "";
   const lightLine = d.shots[0]?.look.lighting ? `Lighting: ${d.shots[0].look.lighting}.` : "";

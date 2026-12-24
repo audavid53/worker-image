@@ -27,6 +27,9 @@ export const env = {
   // Video and image providers, billed to your own accounts (the same keys as Aesyr Studio).
   minimaxKey: e.MINIMAX_API_KEY || e.minimax_api_key || "",
   replicateKey: e.REPLICATE_API_TOKEN || e.REPLICATE_API_KEY || e.replicate_api_key || "",
+  // Google AI Studio: Nano Banana pictures. The misspelt name is one a real deployment uses.
+  geminiKey: (e.GEMINI_API_KEY || e.GOOGLE_API_KEY || e.GEMININ_API_KEY || "").trim(),
+  geminiImageModel: e.GEMINI_IMAGE_MODEL || "gemini-nano-banana-2.1",
   // WaveSpeed: Seedance 2.0 and Wan 3.0 video.
   wavespeedKey: (e.WAVESPEED_API_TOKEN || e.WAVESPEED_API_KEY || "").trim(),
   videoEnabled: e.VIDEO_GENERATION_ENABLED !== "false",
@@ -54,6 +57,7 @@ export const features = {
   video: !!(env.supabaseUrl && env.supabaseSecret && (env.minimaxKey || env.replicateKey || env.wavespeedKey) && env.videoEnabled),
   replicate: !!env.replicateKey,
   wavespeed: !!env.wavespeedKey,
+  gemini: !!env.geminiKey,
   billing: !!(env.paystackSecret && env.appUrl && env.supabaseUrl && env.supabaseSecret),
   audio: !!env.elevenlabsKey,
   /** Async jobs hand the provider a signed link to the stored model, so they need storage too. */

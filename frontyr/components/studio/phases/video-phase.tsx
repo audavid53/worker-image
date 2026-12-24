@@ -35,6 +35,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Chip, Segmented } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
+import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api, uploadFile } from "@/lib/api";
 import { shotLabel } from "@/lib/camera";
@@ -47,6 +48,8 @@ import { aspectRatio } from "@/lib/scene-state";
 import { useProjects } from "@/lib/store";
 import { useEditor } from "@/lib/editor-store";
 import { useCredits } from "@/lib/use-credits";
+import { canDraw, drawCost, drawOpening, drawSheet, openingKey, openingReady } from "@/lib/pictures";
+import { SHEET, setView, sheetPicture } from "@/lib/world";
 import { VIDEO_MODELS, type MusicClip, type OverlayClip, type Project, type RenderSegment, type TextItem, type VideoJob } from "@/lib/types";
 import { clipSeconds, MAX_CLIP_SECONDS, perSecond, promptLimit, supports, VIDEO_OPTIONS, videoOption, type VideoMode, type VideoOptionId } from "@/lib/video-options";
 import { cn, formatTime, uid } from "@/lib/utils";
@@ -227,7 +230,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
   }, [runningKey]);
 
   /* ── Actions ── */
-  type Capture = Required<Pick<RenderSegment, "previzUrl" | "frameUrl" | "previzKey">>;
+  type Capture = Required<Pick<RenderSegment, "previzUrl" | "frameUrl" | "previzKey" | "previzH264">>;
   /** Film the animatic for one sequence, without titles: the video model must not copy them. */
   const capturePreviz = async (s: RenderSegment): Promise<Capture | null> => {
     if (!player.current) return null;
@@ -235,10 +238,10 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
     setProgress(0);
     try {
       const key = previzKey(latest(), s);
-      const { blob, firstFrame, mime } = await recordPreview({ container: player.current, from: s.start, to: s.end, width: 720, aspect: aspectRatio(project), forcePreviz: true, onProgress: setProgress });
+      const { blob, firstFrame, mime, h264 } = await recordPreview({ container: player.current, from: s.start, to: s.end, width: 720, aspect: aspectRatio(project), forcePreviz: true, onProgress: setProgress });
       const vid = await uploadFile(new File([blob], `previz-${s.id}.${mime.includes("mp4") ? "mp4" : "webm"}`, { type: mime }), "video");
       const img = await uploadFile(dataUrlToFile(firstFrame, `frame-${s.id}.jpg`), "image");
-      const shot: Capture = { previzUrl: vid.url, frameUrl: img.url, previzKey: key };
+      const shot: Capture = { previzUrl: vid.url, frameUrl: img.url, previzKey: key, previzH264: h264 };
       saveSegment(s.id, shot);
       return shot;
     } catch (e) {
@@ -275,6 +278,40 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
     return refs.map((r) => ({ ...r, url: copies.get(r.url) ?? r.url }));
   };
 
+  /** Everyone in this sequence who has no character sheet yet. */
+  const noSheet = (s: RenderSegment) => {
+    const names = collectSegment(latest(), s).characters.map((c) => c.name);
+    return latest().characters.filter((c) => names.includes(c.name) && !sheetPicture(c));
+  };
+  const addSheets = async (s: RenderSegment) => {
+    for (const c of canDraw() ? noSheet(s) : []) {
+      setBusy(`sheet:${c.name}`);
+      const url = await drawSheet(latest(), c);
+      update(project.id, (d) => setView(d.characters.find((x) => x.id === c.id)!, SHEET, "Front", url, "generated"), { track: false });
+    }
+  };
+  /** Film the opening if needed, then have it drawn over. The user can look at it before paying for video. */
+  const makeOpening = async (target: RenderSegment): Promise<RenderSegment | null> => {
+    let s = target;
+    if (!isCaptured(s)) {
+      const shot = await capturePreviz(s);
+      if (!shot) return null;
+      s = { ...s, ...shot };
+    }
+    try {
+      await addSheets(s);
+      setBusy(`opening:${s.id}`);
+      const patch = { openingUrl: await drawOpening(latest(), s), openingKey: openingKey(latest(), s) };
+      saveSegment(s.id, patch);
+      return { ...s, ...patch };
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "The opening frame could not be drawn.", "error");
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const generate = async (target: RenderSegment): Promise<boolean> => {
     let s = target;
     // The animatic is filmed when it is needed: the first time, and again after it was changed.
@@ -288,15 +325,26 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
       if (!shot) return false;
       s = { ...s, ...shot };
     }
-    setBusy(`gen:${s.id}`);
+    if (videoMode === "reference" && genInfo.video && genInfo.provider === "minimax" && s.previzH264 === false) {
+      toast("This browser can't film the animatic in the format MiniMax takes (H.264), so nothing was sent and no credits were used. Open the project in Safari or Chrome, or use First frame or Words only.", "error");
+      return false;
+    }
+    if (videoMode === "frame" && canDraw() && !openingReady(latest(), s)) {
+      const drawn = await makeOpening(s);
+      if (!drawn) return false;
+      s = drawn;
+    }
     try {
+      if (videoMode !== "frame") await addSheets(s);
+      setBusy(`gen:${s.id}`);
       // Providers fetch only uploaded media. The previz frame leads the pictures when the model can't take the previz video.
       const uploaded = (u?: string) => !!u && u.startsWith("/media/");
       const frameMode = videoMode === "frame";
       if (!words && (!uploaded(s.frameUrl) || !uploaded(s.previzUrl))) throw new Error("The animatic could not be uploaded, so nothing was sent and no credits were used. Check that storage is set up.");
+      const drawn = frameMode && openingReady(latest(), s) && uploaded(s.openingUrl);
       const sendVideo = !words && !frameMode && !!genInfo.video;
       // The prompt names the pictures in the order they are sent, so build that list once.
-      const frame: PromptRef[] = !words && !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: s.frameUrl!, kind: "frame" }] : [];
+      const frame: PromptRef[] = !words && !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: drawn ? s.openingUrl! : s.frameUrl!, kind: "frame" }] : [];
       const sent = frameMode ? frame : [...frame, ...(await adoptBundled(references(s))).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
       const r = await api<{ job: VideoJob }>("/api/video/generate", {
         projectId: project.id,
@@ -304,7 +352,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
         option: genModel,
         seconds: clipSeconds(s.end - s.start),
         aspect: project.aspect,
-        prompt: compilePrompt(latest(), s, genInfo.prompt, { refs: sent, video: sendVideo, frame: frameMode, words, limit: promptLimit(genInfo.family) - 24 * genInfo.images - 100 }),
+        prompt: compilePrompt(latest(), s, genInfo.prompt, { refs: sent, video: sendVideo, frame: frameMode, drawn, words, limit: promptLimit(genInfo.family) - 24 * genInfo.images - 100 }),
         mode: videoMode,
         previzUrl: sendVideo ? s.previzUrl : undefined,
         referenceImageUrls: sent.map((r) => r.url),
@@ -450,6 +498,10 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
   const targets = wanted.filter((s) => !tooLong.includes(s) && !pending(s));
   const costOf = (id: VideoOptionId, mode: VideoMode) => targets.reduce((n, s) => n + Math.ceil(perSecond(id, mode) * clipSeconds(s.end - s.start) - 1e-9), 0);
   const cost = costOf(genModel, videoMode);
+  // Pictures the app will draw first, each once however many sequences need it.
+  const sheetsToDraw = canDraw() ? new Set(targets.flatMap((s) => noSheet(s).map((c) => c.id))).size : 0;
+  const openingsToDraw = canDraw() && videoMode === "frame" ? targets.filter((s) => !isCaptured(s) || !openingReady(project, s)).length : 0;
+  const pictureCost = (sheetsToDraw + openingsToDraw) * drawCost();
   const seconds = targets.reduce((n, s) => n + clipSeconds(s.end - s.start), 0);
 
   let tools: Tool[];
@@ -521,11 +573,11 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
         {busy ? (
           <div className="absolute inset-x-6 top-4 rounded-2xl bg-black/70 p-2.5 backdrop-blur" role="status">
             <div className="h-2 overflow-hidden rounded-full bg-white/20">
-              <div className="h-full rounded-full bg-brand-gradient transition-all" style={{ width: `${Math.round((busy.startsWith("gen:") ? 1 : progress) * 100)}%` }} />
+              <div className="h-full rounded-full bg-brand-gradient transition-all" style={{ width: `${Math.round((/^(gen|sheet|opening):/.test(busy) ? 1 : progress) * 100)}%` }} />
             </div>
             <p className="pt-1.5 text-center text-xs font-bold text-white">
               {batch ? `Sequence ${batch.at} of ${batch.of}: ` : ""}
-              {busy === "export" ? "Exporting in real time" : capturing ? "filming the animatic" : "sending it to the video model"}
+              {busy === "export" ? "Exporting in real time" : capturing ? "filming the animatic" : busy.startsWith("sheet:") ? `drawing ${busy.slice(6)}'s character sheet` : busy.startsWith("opening:") ? "drawing the opening frame" : "sending it to the video model"}
             </p>
           </div>
         ) : null}
@@ -634,16 +686,28 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
               ) : (
                 <p className="text-xs leading-relaxed text-muted-foreground">Frontyr films the animatic for each sequence, then sends it with its prompt and your pictures. Filming runs in real time, so keep this screen open. Titles are never sent.</p>
               )}
+              {seg && videoMode === "frame" && canDraw() ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-muted-foreground">Opening frame</p>
+                  {openingReady(project, seg) ? (
+                    <Attachment label="Opening frame" url={seg.openingUrl} hint="tap to see it large" icon={<ImageIcon weight="fill" className="size-5" />} />
+                  ) : null}
+                  <Button variant="secondary" className="w-full" disabled={!!busy} onClick={() => makeOpening(seg)}>
+                    <ImageIcon weight="fill" /> {busy?.startsWith("opening:") ? "Drawing…" : `${openingReady(project, seg) ? "Draw it again" : "Draw it over the block-out"} · ${(1 + sheetsToDraw) * drawCost()} credits`}
+                  </Button>
+                </div>
+              ) : null}
+              {pictureCost ? <p className="text-xs text-muted-foreground">Includes {pictureCost} for pictures drawn first: {[sheetsToDraw ? `${sheetsToDraw} character sheet${sheetsToDraw > 1 ? "s" : ""}` : "", openingsToDraw ? `${openingsToDraw} opening frame${openingsToDraw > 1 ? "s" : ""}` : ""].filter(Boolean).join(" and ")}.</p> : null}
               {seg?.job?.status === "failed" || seg?.job?.status === "cancelled" ? <p className="rounded-xl bg-red-50 p-2 text-xs font-semibold text-red-600">Last attempt {seg.job.status}: {seg.job.error}. Credits were refunded.</p> : null}
               {seg?.job?.status === "needs_review" ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">{seg.job.error} The {seg.job.credits} credits are held until it is checked.</p> : null}
               {tooLong.length ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">{seg ? "This sequence is" : `${tooLong.length} of these are`} longer than {MAX_CLIP_SECONDS}s, the most a video model takes. Set the sequence length to 10s or 15s.</p> : null}
-              {credits.video && credits.balance !== null && cost > credits.balance ? <p className="text-center text-xs font-semibold text-amber-700">You have {credits.balance} credits. The sequences they cover are sent first, then it stops.</p> : null}
+              {credits.video && credits.balance !== null && cost + pictureCost > credits.balance ? <p className="text-center text-xs font-semibold text-amber-700">You have {credits.balance} credits. The sequences they cover are sent first, then it stops.</p> : null}
               {!credits.video ? <p className="text-center text-[11px] text-muted-foreground">Generating needs a signed-in account, storage and a video model key on the server. Until then, copy the prompt or upload your own video.</p> : null}
               {/* Always in reach, however long the panel is */}
               <div className="sticky -bottom-4 -mx-4 bg-white px-4 pb-4 pt-2">
                 <Button variant="primary" size="lg" className="w-full" disabled={!!busy || !targets.length || !credits.video} onClick={() => generateAll(targets)}>
                   {seg && pending(seg) ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />}
-                  {seg && pending(seg) ? "Generating…" : `Generate ${seconds}s · ${cost} credits`}
+                  {seg && pending(seg) ? "Generating…" : `Generate ${seconds}s · ${cost + pictureCost} credits`}
                 </Button>
               </div>
             </div>
@@ -786,8 +850,10 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
 }
 
 function Attachment({ label, url, hint, icon }: { label: string; url?: string; hint: string; icon: React.ReactNode }) {
+  const [big, setBig] = useState(false);
   return (
-    <div className="w-28 shrink-0 overflow-hidden rounded-[16px] bg-muted">
+    <>
+    <button type="button" disabled={!url} onClick={() => setBig(true)} aria-label={`See ${label} large`} className="w-28 shrink-0 overflow-hidden rounded-[16px] bg-muted text-left">
       <div className="grid h-16 place-items-center text-muted-foreground">
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -798,6 +864,11 @@ function Attachment({ label, url, hint, icon }: { label: string; url?: string; h
       </div>
       <p className="truncate px-2 pt-1 text-[11px] font-bold">{label}</p>
       <p className="px-2 pb-1.5 text-[10.5px] leading-tight text-muted-foreground">{hint}</p>
-    </div>
+    </button>
+      <Sheet open={big} onClose={() => setBig(false)} title={label}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={url} alt={label} className="mx-auto max-h-[70dvh] w-full rounded-2xl object-contain" />
+      </Sheet>
+    </>
   );
 }

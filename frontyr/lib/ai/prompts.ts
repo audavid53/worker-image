@@ -136,6 +136,7 @@ THE RULES
 
 DIRECTING
 - Every character shows its facing by colour: front red (kit.colors.front), sides green, back black. kit.person already does. Any body you build yourself (creature, robot, vehicle) must do the same on its main volumes.
+- People are kit.person exactly as it comes, in every beat: no hair, faces, clothes, hoods or bags built onto them. Their real look comes from pictures later, and extra shapes would be copied as objects. Add only a prop the action needs, once, in the hand or place the plan says.
 - Build what the kit cannot: extra limbs, wings, vehicles, transformations, ropes, splashes. Use groups for joints. Keep under 60 000 triangles.
 - Movement has anticipation, acceleration, weight and settle. Feet do not slide: use kit.stride with the distance travelled. A jump leaves the ground, arcs and lands with bent knees.
 - Frame for the plan's words: a full body is fill 0.6 to 0.9, waist up about 1.5, a face about 3. Check width on tall frames: visible width = visible height × aspect.

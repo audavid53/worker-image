@@ -15,7 +15,8 @@ import type { SceneReport } from "./protocol";
 import { shortest } from "./ops";
 import { basisFor, setCodeFor, specFor, specKey } from "./spec";
 
-export const MAX_ROUNDS = 3;
+/** The reviewer always finds something; a third round cost as much as the first two and rarely changed the staging. */
+export const MAX_ROUNDS = 2;
 const MAX_VERSIONS = 8;
 
 /** What is being built now, shown on the beat. One build at a time. */

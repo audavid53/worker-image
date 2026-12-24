@@ -25,7 +25,7 @@ beforeEach(() => {
 const good = (n: number) => `/* v${n} */ const m = {}; cast.forEach((c, i) => (m[c.id] = kit.person(c), (m[c.id].position.x = i))); return { subjects: m, update() { kit.frame(camera, { on: [0, 0.9, 0], height: 1.7, fill: 0.7 }); } };`;
 
 describe("the scene writer", () => {
-  it("shows a failed review to the writer, stops after three rounds and keeps the best", async () => {
+  it("shows a failed review to the writer, stops at the round limit and keeps the best", async () => {
     let n = 0;
     h.answer = (b) => (b.mode === "write" ? { offline: false, code: good(++n) } : b.mode === "review" ? { offline: false, passed: [], missed: n === 2 ? ["one thing"] : ["a", "b", "c"], fix: "do x" } : { offline: true });
     const r = await buildBeats(p.id, [p.directed![0].id]);
@@ -35,7 +35,7 @@ describe("the scene writer", () => {
     expect(writes[1].change).toMatch(/a\n- b/);
     expect(now().directed![0].scene).toMatchObject({ by: "ai" });
     expect(now().directed![0].scene!.code).toContain("v2");
-    expect(now().directed![0].scene!.review).toHaveLength(3);
+    expect(now().directed![0].scene!.review).toHaveLength(MAX_ROUNDS);
   });
   it("sends a crash back as an error, and falls back to a plain draft if it never runs", async () => {
     h.answer = (b) => (b.mode === "write" ? { offline: false, code: "nope(" } : { offline: true });

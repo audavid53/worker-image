@@ -619,6 +619,11 @@ export interface RenderSegment {
   previzUrl?: string;
   /** First frame of the previz (image-to-video start frame). */
   frameUrl?: string;
+  /** The first frame drawn over with the real characters and place, and what it was drawn from (lib/pictures.ts). */
+  openingUrl?: string;
+  openingKey?: string;
+  /** Whether the previz is H.264. Some providers refuse anything else. */
+  previzH264?: boolean;
   /** Fingerprint of the animatic the previz was captured from (previzKey in lib/render); a mismatch means capture again. */
   previzKey?: string;
   job?: VideoJob;

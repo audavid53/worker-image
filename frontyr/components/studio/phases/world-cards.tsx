@@ -2,6 +2,8 @@
 // World for AI-built scenes: one card for the style, one per character, one per place. Each is text
 // plus pictures of the same thing from several views, all drawn from the first. No 3D editing here:
 // the sets are built from these cards.
+import { canDraw, characterPrompt, drawCost, drawSheet } from "@/lib/pictures";
+import { useCredits } from "@/lib/use-credits";
 import { useState } from "react";
 import { CircleNotch, Sparkle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
@@ -13,7 +15,7 @@ import { api } from "@/lib/api";
 import { saveVersion, useProjects } from "@/lib/store";
 import type { Character, Environment, Project, StyleCard } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { CHARACTER_VIEWS, mainPicture, offlineWorld, outOfDate, PLACE_VIEWS, setView, viewPicture } from "@/lib/world";
+import { CHARACTER_VIEWS, SHEET, sheetPicture, mainPicture, offlineWorld, outOfDate, PLACE_VIEWS, setView, viewPicture } from "@/lib/world";
 import { ImageActions, useImageActions } from "../media-card";
 
 type Tab = "characters" | "places" | "style";
@@ -51,6 +53,23 @@ export function WorldCards({ project, busy, onWrite }: { project: Project; busy:
   const [tab, setTab] = useState<Tab>("characters");
   const [rewrite, setRewrite] = useState(false);
   const [notes, setNotes] = useState("");
+  const update = useProjects((s) => s.update);
+  useCredits();
+  const [drawing, setDrawing] = useState("");
+  const missing = project.characters.filter((c) => !sheetPicture(c));
+  const drawAll = async () => {
+    try {
+      for (const c of missing) {
+        setDrawing(c.name);
+        const url = await drawSheet(project, c);
+        update(project.id, (d) => setView(d.characters.find((x) => x.id === c.id)!, SHEET, "Front", url, "generated"));
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "The picture could not be made.", "error");
+    } finally {
+      setDrawing("");
+    }
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Segmented
@@ -64,6 +83,11 @@ export function WorldCards({ project, busy, onWrite }: { project: Project; busy:
         ]}
       />
       <div className="no-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-6">
+        {tab === "characters" && missing.length && canDraw() ? (
+          <Button variant="primary" className="w-full" disabled={busy || !!drawing} onClick={drawAll}>
+            {drawing ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} {drawing ? `Drawing ${drawing}…` : `Draw character sheets · ${missing.length * drawCost()} credit${missing.length * drawCost() === 1 ? "" : "s"}`}
+          </Button>
+        ) : null}
         {tab === "characters" ? project.characters.map((c) => <CharacterCard key={c.id} project={project} c={c} />) : null}
         {tab === "places" ? project.environments.map((e) => <PlaceCard key={e.id} project={project} e={e} />) : null}
         {tab === "style" ? <StyleCardView project={project} s={project.style} /> : null}
@@ -91,7 +115,7 @@ const Field = ({ label, value, onChange, single }: { label: string; value: strin
 
 /** The pictures of one card: pick a view, see it, make it. Views after the first are drawn from the first. */
 function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }: { card: Character | Environment; views: readonly string[]; kind: "character" | "environment"; title: string; prompt: string; style: string; aspect: "portrait" | "landscape"; color?: string; onSet: (view: string, url: string, source: "generated" | "uploaded") => void }) {
-  const [view, setV] = useState<string>(views[0]);
+  const [view, setV] = useState<string>(() => (views.includes(SHEET) && viewPicture(card, SHEET, views[0]) ? SHEET : views[0]));
   const first = views[0];
   const pic = viewPicture(card, view, first);
   const main = mainPicture(card);
@@ -101,7 +125,7 @@ function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }
     title: `${title}`,
     prompt,
     style,
-    aspect: view === "Expressions" || view === "Props" ? "landscape" : aspect,
+    aspect: view === SHEET || view === "Expressions" || view === "Props" ? "landscape" : aspect,
     imageUrl: pic?.url,
     view,
     from: isFirst ? undefined : main,
@@ -117,7 +141,7 @@ function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }
           // eslint-disable-next-line @next/next/no-img-element
           <img src={pic.url} alt={`${title}, ${view.toLowerCase()}`} className="size-full object-contain" />
         ) : (
-          <div className="grid size-full place-items-center px-8 text-center text-sm text-muted-foreground">{!isFirst && !main ? `Make the ${first.toLowerCase()} first. The other views are drawn from it, so they match.` : `No ${view.toLowerCase()} picture yet.`}</div>
+          <div className="grid size-full place-items-center px-8 text-center text-sm text-muted-foreground">{view === SHEET && !pic ? "Outfit from the front without the head, from behind, and the face close up. This is the picture video models are given." : !isFirst && !main ? `Make the ${first.toLowerCase()} first. The other views are drawn from it, so they match.` : `No ${view.toLowerCase()} picture yet.`}</div>
         )}
         {outOfDate(card, pic) ? <span className="absolute inset-x-3 bottom-3 rounded-xl bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900">Drawn from an earlier {first.toLowerCase()} picture. Generate it again to match.</span> : null}
       </div>
@@ -129,7 +153,7 @@ function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }
           </button>
         ))}
       </div>
-      {isFirst || main ? (
+      {isFirst || main || view === SHEET ? (
         <div className="px-3 pt-3">
           <ImageActions key={view} actions={actions} hasImage={!!pic} />
         </div>
@@ -143,7 +167,7 @@ function CharacterCard({ project, c }: { project: Project; c: Character }) {
   const set = (fn: (x: Character) => void) => update(project.id, (d) => fn(d.characters.find((x) => x.id === c.id)!));
   return (
     <article className="overflow-hidden rounded-[24px] bg-white shadow-sm">
-      <Views card={c} views={CHARACTER_VIEWS} kind="character" title={c.name} prompt={[c.prompt || c.appearance || c.description, c.clothes, c.carries && !/^nothing/i.test(c.carries) ? `Carries: ${c.carries}` : ""].filter(Boolean).join(". ")} style={project.style.prompt || project.style.look} aspect="portrait" color={c.color} onSet={(v, url, src) => set((x) => setView(x, v, "Front", url, src))} />
+      <Views card={c} views={CHARACTER_VIEWS} kind="character" title={c.name} prompt={characterPrompt(c)} style={project.style.prompt || project.style.look} aspect="portrait" color={c.color} onSet={(v, url, src) => set((x) => setView(x, v, "Front", url, src))} />
       <div className="px-4 pb-4 pt-3">
         <h3 className="text-xl font-extrabold">{c.name}</h3>
         <p className="text-sm text-muted-foreground">{c.role}</p>

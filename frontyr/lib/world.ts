@@ -2,8 +2,11 @@
 import type { Character, Environment, Project, WorldImage } from "./types";
 import { uid } from "./utils";
 
-export const CHARACTER_VIEWS = ["Front", "Side", "Back", "Expressions", "Props"] as const;
+export const CHARACTER_VIEWS = ["Front", "Sheet", "Side", "Back", "Expressions", "Props"] as const;
 export const PLACE_VIEWS = ["Wide view", "Reverse angle", "From above", "Details"] as const;
+
+/** The view a video model is given: outfit without the head, back, and face close up. */
+export const SHEET = "Sheet";
 
 type Card = Pick<Character, "imageUrl" | "refUrl" | "images"> | Pick<Environment, "imageUrl" | "refUrl" | "images">;
 /** The first view is the card's main picture; every other view is drawn from it. */
@@ -12,6 +15,12 @@ export const viewPicture = (c: Card, view: string, first: string): WorldImage | 
   view === first ? (mainPicture(c) ? { id: "main", view, url: mainPicture(c)!, source: c.imageUrl ? "generated" : "uploaded" } : undefined) : c.images?.find((i) => i.view === view);
 /** A view drawn from an earlier main picture may no longer show the same person. */
 export const outOfDate = (c: Card, i: WorldImage | undefined) => !!i?.from && !!mainPicture(c) && i.from !== mainPicture(c);
+
+/** The character sheet, unless the person has been redrawn since. */
+export const sheetPicture = (c: Pick<Character, "imageUrl" | "refUrl" | "images">) => {
+  const s = c.images?.find((i) => i.view === SHEET);
+  return s && !outOfDate(c, s) ? s.url : undefined;
+};
 
 export function setView(c: Card, view: string, first: string, url: string, source: WorldImage["source"]) {
   if (view === first) {

@@ -4,17 +4,19 @@ import { HttpError } from "./errors";
 import { generationDownload, ReplicateClient, WavespeedClient } from "./providers";
 import { ownPath, signedUrl } from "./storage";
 import { storeMedia } from "./media";
+import { loadOwnImage } from "./fetch-media";
 
 // Image models, all billed per picture:
 //  - WaveSpeed (preferred): Seedream 5.5, Nano Banana 2.1 and GPT Image 2, each with an edit model
 //    that redraws from reference pictures.
+//  - Google (GEMINI_API_KEY): Nano Banana straight from Google; first choice for that model.
 //  - Replicate: Nano Banana, only when WaveSpeed is not configured.
 // OpenAI's own gpt-image stays in lib/ai/openai.ts as the fallback for GPT Image.
 
 export const NANO_BANANA = "google/nano-banana";
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-export type Aspect3 = "square" | "portrait" | "landscape";
-const RATIO: Record<Aspect3, string> = { square: "1:1", portrait: "2:3", landscape: "3:2" };
+export type Aspect3 = "square" | "portrait" | "landscape" | "tall" | "wide";
+const RATIO: Record<Aspect3, string> = { square: "1:1", portrait: "2:3", landscape: "3:2", tall: "9:16", wide: "16:9" };
 
 export type WavespeedImageModel = "seedream" | "nano-banana" | "gpt-image";
 export const WAVESPEED_IMAGE: Record<WavespeedImageModel, { text: string; edit: string; label: string }> = {
@@ -26,7 +28,7 @@ export const WAVESPEED_IMAGE: Record<WavespeedImageModel, { text: string; edit: 
 /** Which image models this server can run. */
 export const imageModels = () => ({
   seedream: features.wavespeed,
-  "nano-banana": features.wavespeed || features.replicate,
+  "nano-banana": features.gemini || features.wavespeed || features.replicate,
   "gpt-image": features.wavespeed || features.ai,
 });
 
@@ -58,6 +60,35 @@ export async function wavespeedImage(model: WavespeedImageModel, prompt: string,
   const bytes = await generationDownload(out, MAX_IMAGE_BYTES);
   const png = bytes[0] === 0x89 && bytes[1] === 0x50;
   return { bytes, mime: png ? "image/png" : "image/jpeg", ext: png ? "png" : "jpg" };
+}
+
+interface GeminiReply {
+  candidates?: { finishReason?: string; content?: { parts?: { thought?: boolean; inlineData?: { mimeType?: string; data?: string } }[] } }[];
+  promptFeedback?: { blockReason?: string };
+}
+
+/** Nano Banana from Google. The user's own pictures go in the request, in order, before the words. */
+export async function geminiImage(prompt: string, aspect: Aspect3, refs: string[], userId: string): Promise<{ bytes: Uint8Array; mime: string; ext: string }> {
+  const pictures = await Promise.all(refs.map((u) => loadOwnImage(u, userId)));
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiImageModel)}:generateContent`, {
+    method: "POST",
+    signal: AbortSignal.timeout(120_000),
+    headers: { "x-goog-api-key": env.geminiKey, "content-type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [...pictures.map((p) => ({ inlineData: { mimeType: p.mime, data: Buffer.from(p.bytes).toString("base64") } })), { text: prompt.slice(0, 6000) }] }],
+      generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: RATIO[aspect] } },
+    }),
+  });
+  if (!res.ok) {
+    const why = ((await res.json().catch(() => null)) as { error?: { message?: string } } | null)?.error?.message ?? "";
+    throw new HttpError(502, `Google: ${why.slice(0, 200) || `HTTP ${res.status}`}`);
+  }
+  const reply = (await res.json()) as GeminiReply;
+  const picture = reply.candidates?.[0]?.content?.parts?.findLast((p) => !p.thought && p.inlineData?.data)?.inlineData;
+  if (!picture?.data) throw new HttpError(502, `Google returned no picture${reply.promptFeedback?.blockReason || reply.candidates?.[0]?.finishReason ? ` (${reply.promptFeedback?.blockReason ?? reply.candidates?.[0]?.finishReason})` : ""}.`);
+  const bytes = new Uint8Array(Buffer.from(picture.data, "base64"));
+  const mime = bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xff ? "image/jpeg" : "image/webp";
+  return { bytes, mime, ext: mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : "webp" };
 }
 
 /** Nano Banana on Replicate with optional reference pictures (fallback when WaveSpeed is not set). */

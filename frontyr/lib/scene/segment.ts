@@ -18,6 +18,9 @@ const sizeOf = (tall: number) => (tall >= 2.6 ? "in close-up" : tall >= 1.5 ? "f
 
 const nearest = (list: SeenAt[] | undefined, t: number) => list?.reduce<SeenAt | undefined>((b, s) => (!b || Math.abs(s[0] - t) < Math.abs(b[0] - t) ? s : b), undefined);
 
+/** A planned camera with no built scene is only called static when the plan says so; its own words carry any move. */
+const stands = (move: string) => !says(move) || (/\b(static|locked|still|fixed|no (camera )?mov)/i.test(move) && !/\b(orbit|track|dolly|push|pull|crane|rise|pan|tilt|follow|chase)/i.test(move.replace(/\bno [^;.]*/gi, "")));
+
 /** The camera in words, from its measured clip. */
 export function cameraWords(c: MeasuredClip, names: Record<string, string>): string {
   const d = c.data;
@@ -59,13 +62,15 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
       const effects = clips.filter((c) => c.track === "effects" && mine(c)).map((c) => ({ at: at(c.start), end: at(c.end), who: "Effects", text: clean(c.label) }));
       const only = acts.length === 1 && !detail.length ? acts[0] : undefined;
       if (only && main[0]) Object.assign(main[0], { at: at(only.start), end: at(only.end) });
+      const move = cam.data.move as Move | undefined;
+      const tag = move ? `[${TAG[move] ?? "Static shot"}]` : stands(b.camera.move) ? "[Static shot]" : "";
       shots.push({
         id: `B${spans.findIndex((s) => s.beat === b) + 1}${views.length > 1 ? String.fromCharCode(97 + i) : ""}`,
         from: at(cam.start),
         to: at(cam.end),
         camera: cams.length ? cameraWords(cam, names) : `${[b.camera.size, b.camera.angle, b.camera.height, b.camera.lens].filter(says).map(clean).join(", ")}. ${says(b.camera.move) ? `${clean(b.camera.move)}${says(b.camera.follows) ? `, on ${b.camera.follows}` : ""}.` : ""}`,
-        tags: `[${TAG[(cam.data.move as Move) ?? "still"] ?? "Static shot"}]`,
-        moments: [{ at: at(cam.start), end: at(cam.end), tag: `[${TAG[(cam.data.move as Move) ?? "still"] ?? "Static shot"}]` }],
+        tags: tag,
+        moments: tag ? [{ at: at(cam.start), end: at(cam.end), tag }] : [],
         framing: "",
         blocking: b.who.flatMap((id) => {
           const s = nearest(b.seen?.[id], from + 0.01);

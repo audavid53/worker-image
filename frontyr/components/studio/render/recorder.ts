@@ -26,8 +26,16 @@ export function attachToBus(el: HTMLMediaElement) {
 }
 
 export function pickMime(): string {
-  const options = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+  // H.264 is named in full: a bare "video/mp4" may be filled with VP9, which some video models refuse.
+  const options = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4;codecs=avc1.42E01F", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
   return options.find((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) ?? "video/webm";
+}
+
+/** Read from the file, because browsers do not all report the codec they used. */
+export async function isH264(blob: Blob): Promise<boolean> {
+  const b = new Uint8Array(await blob.arrayBuffer());
+  for (let i = 0; i < b.length - 3; i++) if (b[i] === 0x61 && b[i + 1] === 0x76 && b[i + 2] === 0x63 && b[i + 3] === 0x43) return true; // the "avcC" box
+  return false;
 }
 
 /** The app's own typeface, as the page loaded it (next/font gives it a generated name). */
@@ -57,7 +65,7 @@ export interface RecordOptions {
   signal?: AbortSignal;
 }
 
-export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; firstFrame: string; mime: string }> {
+export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; firstFrame: string; mime: string; h264: boolean }> {
   const W = Math.round(o.width / 2) * 2;
   const H = Math.round(W / o.aspect / 2) * 2;
   const canvas = document.createElement("canvas");
@@ -119,5 +127,6 @@ export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; fir
   rec.stop();
   await done;
   if (dest && bus) bus.disconnect(dest);
-  return { blob: new Blob(chunks, { type: mime.split(";")[0] }), firstFrame, mime: mime.split(";")[0] };
+  const blob = new Blob(chunks, { type: mime.split(";")[0] });
+  return { blob, firstFrame, mime: mime.split(";")[0], h264: await isH264(blob) };
 }
