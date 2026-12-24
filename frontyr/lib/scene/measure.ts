@@ -2,7 +2,7 @@
 // samples; names come from the cues the scene's author declared. Pure, so it is tested without a browser.
 import type { DirectedBeat, MeasuredClip, MeasuredTrack, SeenAt, Vec3 } from "../types";
 import type { FrameSample, SceneReport } from "./protocol";
-import { cameraMove, heightRange, screenPlace, sizeRange, staysPut, type Move } from "./words";
+import { cameraMove, heightRange, screenPlace, sizeRange, staysPut, type Move, plansCut } from "./words";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -115,6 +115,8 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
     let note: string | undefined;
     const data: MeasuredClip["data"] = {};
     if (start >= T - 0.02 || end <= start) note = "Falls outside the beat";
+    // What the camera does is measured below; as an "action" it would be told as something the lead does.
+    if (track === "action" && c.who && /^cam(era)?$/i.test(c.who)) continue;
     const id = c.who && r.subjects.includes(c.who) ? c.who : track === "action" ? lead : undefined;
     if (id && track === "action" && !note) {
       const span = S.filter((s) => s.t >= start - 0.01 && s.t <= end + 0.01);
@@ -127,6 +129,8 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
     }
     clips.push({ id: `m-${c.id}`, track, who: id, label: c.label, start, end: Math.max(end, start + 0.05), data, matchesPlan: !note, note, cue: c.id });
   }
+
+  if (cuts.length && !plansCut(b.camera.move)) problems.push(`The camera jumps at ${cuts.map((i) => r1(S[i].t)).join(" and ")} s. This beat is one unbroken shot: make the camera's position, aim and lens continuous there`);
 
   /* Paths: one clip for each stretch in which a subject travels. */
   for (const id of r.subjects) {

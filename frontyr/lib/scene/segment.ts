@@ -6,7 +6,7 @@ import type { DirectedBeat, MeasuredClip, Project, RenderSegment, SeenAt } from 
 import type { SegmentData } from "../render";
 import { sketchNotes } from "./brief";
 import { MOVE_NAME, facingName } from "./measure";
-import type { Move } from "./words";
+import { plansCut, type Move } from "./words";
 
 export const TAG: Record<Move, string> = { still: "Static shot", in: "Push in", out: "Pull out", track: "Tracking shot", orbit: "Truck left,Pan right", up: "Pedestal up", down: "Pedestal down" };
 const clean = (s: string) => s.trim().replace(/[.;\s]+$/, "");
@@ -46,7 +46,9 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
     const at = (t: number) => r2(Math.min(segment.end, Math.max(segment.start, start + t)) - segment.start);
     const clips = b.measured ?? [];
     const cams = clips.filter((c) => c.track === "camera");
-    const views: MeasuredClip[] = cams.length ? cams : [planned(b)];
+    // A camera that skips in an unbroken shot is a flaw in the block-out. Told as two shots, a video model plays the action twice.
+    const oneTake = cams.length > 1 && !plansCut(b.camera.move);
+    const views: MeasuredClip[] = oneTake ? [{ ...cams[0], end: cams[cams.length - 1].end }] : cams.length ? cams : [planned(b)];
     views.forEach((cam, i) => {
       if (start + cam.end <= segment.start + 0.01 || start + cam.start >= segment.end - 0.01) return;
       const mine = (c: { start: number }) => c.start < cam.end - 0.01 && (i === 0 || c.start >= cam.start - 0.01) && start + c.start < segment.end - 0.01;
@@ -68,9 +70,9 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
         id: `B${spans.findIndex((s) => s.beat === b) + 1}${views.length > 1 ? String.fromCharCode(97 + i) : ""}`,
         from: at(cam.start),
         to: at(cam.end),
-        camera: cams.length ? cameraWords(cam, names) : `${[b.camera.size, b.camera.angle, b.camera.height, b.camera.lens].filter(says).map(clean).join(", ")}. ${says(b.camera.move) ? `${clean(b.camera.move)}${says(b.camera.follows) ? `, on ${b.camera.follows}` : ""}.` : ""}`,
+        camera: oneTake ? `One unbroken shot, no cuts. ${cams.map((c) => cameraWords(c, names)).join(" Then, without a cut: ")}` : cams.length ? cameraWords(cam, names) : `${[b.camera.size, b.camera.angle, b.camera.height, b.camera.lens].filter(says).map(clean).join(", ")}. ${says(b.camera.move) ? `${clean(b.camera.move)}${says(b.camera.follows) ? `, on ${b.camera.follows}` : ""}.` : ""}`,
         tags: tag,
-        moments: tag ? [{ at: at(cam.start), end: at(cam.end), tag }] : [],
+        moments: oneTake ? cams.map((c) => ({ at: at(c.start), end: at(c.end), tag: `[${TAG[c.data.move as Move] ?? "Static shot"}]` })) : tag ? [{ at: at(cam.start), end: at(cam.end), tag }] : [],
         framing: "",
         blocking: b.who.flatMap((id) => {
           const s = nearest(b.seen?.[id], from + 0.01);
@@ -81,7 +83,7 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
         }),
         movement: clips
           .filter((c) => c.track === "path" && mine(c))
-          .map((c) => `${name(c.who)} travels ${c.data.metres} m from ${c.data.from} to ${c.data.to}, ${c.data.nearer}, from ${at(c.start).toFixed(1)} to ${at(c.end).toFixed(1)} s, ${c.data.pace}${Number(c.data.rise) > 0.2 ? `, rising ${c.data.rise} m` : ""}`)
+          .map((c) => `${name(c.who)} travels ${c.data.metres} m from ${c.data.from} to ${c.data.to}${cams.some((v) => v.data.move === "orbit") ? "" : `, ${c.data.nearer}`}, from ${at(c.start).toFixed(1)} to ${at(c.end).toFixed(1)} s, ${c.data.pace}${Number(c.data.rise) > 0.2 ? `, rising ${c.data.rise} m` : ""}`)
           .concat(!b.measured && i === 0 && says(b.path) ? [`${name(b.who[0])}: ${low(clean(b.path))}, ending ${low(clean(b.staging.screenEnd))}`] : []),
         holds: [],
         look: { lighting: (own ?? env)?.lighting || project.style.lighting, grade: "" },

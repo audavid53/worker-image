@@ -74,3 +74,16 @@ it("asks Google for the picture with the references first, and reads the final i
   net.mockImplementation(async () => Response.json({ candidates: [{ finishReason: "SAFETY" }] }));
   await expect(geminiImage("draw", "tall", [], "u")).rejects.toThrow(/no picture \(SAFETY\)/);
 });
+
+it("a camera that skips in an unbroken shot is still told as one shot", () => {
+  const p = story();
+  const b = p.directed![0];
+  const cam = (start: number, end: number, move: string) => ({ id: `m-cam-${start}`, track: "camera" as const, label: move, start, end, data: { move, lens: 24 }, matchesPlan: true });
+  b.measured = [...(b.measured ?? []).filter((c) => c.track !== "camera"), cam(0, 1, "orbit"), cam(1, b.seconds, "track")];
+  const mine = (move: string) => ((b.camera.move = move), collectSegment(p, buildSegments(p, 10)[0]).shots.filter((s) => /^B1[a-z]?$/.test(s.id)));
+  const one = mine("orbits to her front with no cuts, then tracks back");
+  expect(one).toHaveLength(1);
+  expect(one[0].camera).toMatch(/One unbroken shot/);
+  expect(one[0].moments.map((m) => m.tag)).toEqual(["[Truck left,Pan right]", "[Tracking shot]"]);
+  expect(mine("orbits, then cuts to a tracking shot")).toHaveLength(2);
+});

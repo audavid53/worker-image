@@ -79,3 +79,6 @@ export const lensOf = (text: string): number | undefined => {
 
 /** True when the plan says the subject stays where it is. */
 export const staysPut = (path: string) => /\b(stays?|holds?|in place|none|no (path|travel|movement)|does not (move|travel)|stationary|still)\b/i.test(path) && !/\b(then|before|until)\b/i.test(path);
+
+/** Whether the plan asks for a change of angle inside the beat. Otherwise a beat is one unbroken shot. */
+export const plansCut = (move: string) => /\b(cuts?|switch(es)?|jump cut|reverse angle)\b/i.test(move.replace(/\b(no|without|never|any)\s+(\w+\s+)?cuts?\b/gi, ""));

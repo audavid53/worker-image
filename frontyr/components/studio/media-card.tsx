@@ -59,11 +59,11 @@ function imageCost(m: ImageModel): number {
   return m === "seedream" ? (prices?.imageSeedream ?? 1) : m === "nano-banana" ? (prices?.imageNanoBanana ?? 1) : (prices?.imageGpt ?? 2);
 }
 
-/** The model a choice resolves to here: the chosen one if this server runs it, else the cheapest that it does. */
+/** The model a choice resolves to here: the chosen one if this server runs it, else Nano Banana, which keeps a person the same from picture to picture. */
 function resolveProvider(p: ImageProvider): ImageModel {
   const { images } = useCreditsStore.getState();
   if (p !== "auto" && images[p]) return p;
-  return images.seedream ? "seedream" : images["gpt-image"] ? "gpt-image" : images["nano-banana"] ? "nano-banana" : "seedream";
+  return images["nano-banana"] ? "nano-banana" : images.seedream ? "seedream" : images["gpt-image"] ? "gpt-image" : "seedream";
 }
 
 export function PillTabs<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon: typeof Cube }[]; className?: string }) {

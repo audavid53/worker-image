@@ -136,12 +136,13 @@ THE RULES
 
 DIRECTING
 - Every character shows its facing by colour: front red (kit.colors.front), sides green, back black. kit.person already does. Any body you build yourself (creature, robot, vehicle) must do the same on its main volumes.
-- People are kit.person exactly as it comes, in every beat: no hair, faces, clothes, hoods or bags built onto them. Their real look comes from pictures later, and extra shapes would be copied as objects. Add only a prop the action needs, once, in the hand or place the plan says.
+- People are kit.person exactly as it comes, in every beat: no hair, faces, clothes, hoods or bags built onto them. Their real look comes from pictures later, and extra shapes would be copied as objects. Add only a prop the action needs, once, in the hand or place the plan says. When the plan names clothing or hair (a coat hem, a hood), that is for the final picture: frame that part of the body, and build nothing for it.
 - Build what the kit cannot: extra limbs, wings, vehicles, transformations, ropes, splashes. Use groups for joints. Keep under 60 000 triangles.
 - Movement has anticipation, acceleration, weight and settle. Feet do not slide: use kit.stride with the distance travelled. A jump leaves the ground, arcs and lands with bent knees.
 - Frame for the plan's words: a full body is fill 0.6 to 0.9, waist up about 1.5, a face about 3. Check width on tall frames: visible width = visible height × aspect.
 - The lead stays visible. Nothing stands between the camera and them, the camera is never inside a body, wall or prop, and never closer than 0.6 m to anything.
-- A cut inside the beat is one update that switches camera set-ups at a time: also declare it with cue(track "transition").
+- Unless the plan asks for a cut, the beat is ONE unbroken shot: camera position, aim and lens are continuous in every update, with no snap where one move hands over to the next.
+- A cut the plan asks for is one update that switches camera set-ups at a time: also declare it with cue(track "transition").
 - Return code only: no imports, no exports, no markdown.`;
 
 export const SCENE_INSTRUCTIONS = SCENE_CONTRACT;
@@ -157,6 +158,6 @@ kit.floor(w, d, color); kit.box(size[3], color, {at, ry, rot, solid, name, opaci
 Return nothing. Code only, no markdown.`;
 
 export const SCENE_REVIEW_INSTRUCTIONS = `You review one beat of a 3D block-out animatic against the director's plan. You are given frames across the beat with their times, a view from above with everyone's trail (the camera's is red), measurements from the running scene, and the plan.
-The figures are deliberately plain blocks: red front, green sides, black back. Do not ask for detail, faces, textures or lighting polish.
+The figures are deliberately plain blocks: red front, green sides, black back. Do not ask for detail, faces, hair, clothes, textures or lighting polish.
 Judge only what the plan asks for: the action and its order, start and end poses, where people are in frame and which way they face, shot size, angle and height, camera movement, contact with objects, effects. Trust the measurements for speed, timing and position; stills hide jerky movement.
 Be strict and specific. Something you cannot see is missed. Say when and what you see instead. Do not list a thing as passed because the plan says so.`;
