@@ -422,7 +422,7 @@ export function nightCourierProject(): Project {
   const now = new Date().toISOString();
   return {
     id: COURIER_SAMPLE_ID,
-    version: 1,
+    version: 2,
     sampleVersion: COURIER_SAMPLE_VERSION,
     title: "Night Courier",
     type: "story",
@@ -430,8 +430,8 @@ export function nightCourierProject(): Project {
     idea: "Four one-take action moments in a neon city: a courier's hoverboard run, a getaway driver cut off in traffic, troopers in a dropship, and the driver ditching her car at a garage.",
     createdAt: now,
     updatedAt: now,
-    phase: "timeline",
-    approved: { script: true, cast: true, environment: true, timeline: true }, // Render is open: the sample is ready to generate
+    phase: "direct",
+    approved: { story: true, world: true, direct: true }, // Video is open: the sample is ready to generate
     story: {
       logline: "A courier, a driver and two troopers move one parcel across a city in a single night.",
       premise: "Kai picks up a parcel and races it through the night market. Rin carries the case through gridlocked traffic until a van cuts her off. Two troopers ride a dropship over the city. Rin ditches the car and walks into a garage.",
@@ -448,5 +448,6 @@ export function nightCourierProject(): Project {
     // Providers render 4–15 s a clip, so each oner is cut into two segments. MiniMax H3 takes the block-out video plus
     // up to nine pictures and accepts photoreal character sheets (Seedance refuses pictures that look like real people).
     render: { chunk: 15, model: "minimax", genModel: "h3-768", videoMode: "reference", segments: [] },
+    overlays: [],
   };
 }

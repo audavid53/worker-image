@@ -1,39 +1,68 @@
 "use client";
-// The render editor's preview: for each moment of the film, the generated video for that segment
-// if there is one, otherwise the live 3D previz through the shot camera. Text overlays and music
+// The Video stage's preview: for each moment of the film, the generated video for that segment
+// if there is one, otherwise the live 3D previz through the shot camera. The 2D layer and music
 // play on top. Everything the recorder needs is in this container.
-import { forwardRef, useEffect, useRef } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SceneView } from "../timeline/scene-view";
 import { FitFrame } from "../fit-frame";
 import { useEditor } from "@/lib/editor-store";
 import { aspectRatio } from "@/lib/scene-state";
-import type { MusicClip, Project, RenderSegment, TextOverlay } from "@/lib/types";
+import type { MusicClip, OverlayClip, Project, RenderSegment } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { attachToBus } from "./recorder";
+import { drawOverlays } from "@/lib/overlay";
+import { attachToBus, loadOverlayFont, overlayFont } from "./recorder";
 
-export function TextLayer({ texts, t }: { texts: TextOverlay[]; t: number }) {
+/** The 2D layer: a canvas over the video, drawn by the same code as the export. Drag the selected clip to move it. */
+function OverlayLayer({ overlays, t, selectedId, onMove }: { overlays: OverlayClip[]; t: number; selectedId?: string; onMove?: (id: string, offset: [number, number]) => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [fonts, setFonts] = useState(false);
+  const drag = useRef<{ x: number; y: number; from: [number, number] } | null>(null);
+  const selected = overlays.find((c) => c.id === selectedId && t >= c.start && t < c.end);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    measure();
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    let live = true;
+    void loadOverlayFont().then(() => live && setFonts(true));
+    return () => void (live = false);
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    const g = el?.getContext("2d");
+    if (!el || !g || !size.w) return;
+    const k = Math.min(3, window.devicePixelRatio || 1);
+    el.width = Math.round(size.w * k);
+    el.height = Math.round(size.h * k);
+    drawOverlays(g, overlays, t, el.width, el.height, overlayFont());
+  }, [overlays, t, size, fonts]);
+
   return (
-    <div className="pointer-events-none absolute inset-0 flex flex-col p-[6%]">
-      {texts
-        .filter((x) => t >= x.start && t < x.end)
-        .map((x) => (
-          <div key={x.id} className={cn("absolute inset-x-[6%] flex", x.position === "top" ? "top-[7%]" : x.position === "center" ? "top-1/2 -translate-y-1/2" : "bottom-[9%]", x.style === "label" ? "justify-start" : "justify-center")}>
-            {x.style === "title" ? (
-              <span className="text-center text-[clamp(18px,7cqw,44px)] font-extrabold leading-[1.05] tracking-tight drop-shadow-[0_3px_10px_rgba(0,0,0,0.45)]" style={{ color: x.color }}>
-                {x.text}
-              </span>
-            ) : x.style === "caption" ? (
-              <span className="rounded-xl bg-black/60 px-3 py-1.5 text-center text-[clamp(12px,3.6cqw,22px)] font-bold leading-snug" style={{ color: x.color }}>
-                {x.text}
-              </span>
-            ) : (
-              <span className="rounded-full px-3 py-1 text-[clamp(10px,2.8cqw,16px)] font-extrabold uppercase tracking-wider text-white" style={{ background: x.color }}>
-                {x.text}
-              </span>
-            )}
-          </div>
-        ))}
-    </div>
+    <canvas
+      ref={ref}
+      data-overlay="true"
+      className={cn("absolute inset-0 size-full", selected && onMove ? "cursor-move touch-none" : "pointer-events-none")}
+      onPointerDown={(e) => {
+        if (!selected) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, y: e.clientY, from: selected.pin.offset };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || !selected || !size.w) return;
+        const at = (v: number) => Math.round(Math.min(0.97, Math.max(0.03, v)) * 1000) / 1000;
+        onMove?.(selected.id, [at(d.from[0] + (e.clientX - d.x) / size.w), at(d.from[1] + (e.clientY - d.y) / size.h)]);
+      }}
+      onPointerUp={() => (drag.current = null)}
+      onPointerCancel={() => (drag.current = null)}
+    />
   );
 }
 
@@ -72,17 +101,17 @@ function MusicTrack({ clip }: { clip: MusicClip }) {
   return <audio ref={ref} src={clip.url} preload="auto" crossOrigin="anonymous" />;
 }
 
-export const SequencePlayer = forwardRef<HTMLDivElement, { project: Project; segments: RenderSegment[]; forcePreviz?: boolean }>(function SequencePlayer({ project, segments, forcePreviz }, ref) {
+export const SequencePlayer = forwardRef<HTMLDivElement, { project: Project; segments: RenderSegment[]; forcePreviz?: boolean; selectedOverlay?: string; onMoveOverlay?: (id: string, offset: [number, number]) => void }>(function SequencePlayer({ project, segments, forcePreviz, selectedOverlay, onMoveOverlay }, ref) {
   const t = useEditor((s) => s.t);
   const seg = segments.find((s) => t >= s.start && t < s.end) ?? segments[segments.length - 1];
   const showVideo = !!seg?.videoUrl && !forcePreviz;
   return (
     <div ref={ref} className="absolute inset-0">
-      <FitFrame aspect={aspectRatio(project)} className="relative overflow-hidden rounded-[18px] [container-type:inline-size]">
+      <FitFrame aspect={aspectRatio(project)} className="relative overflow-hidden rounded-[18px]">
         <SceneView project={project} mode="shot" onSelectSubject={() => {}} />
         {showVideo && seg ? <SegmentVideo key={seg.id} seg={seg} /> : null}
-        <TextLayer texts={project.render.texts ?? []} t={t} />
-        <span className={cn("pointer-events-none absolute right-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white shadow", showVideo ? "bg-teal" : "bg-black/50")}>{showVideo ? "Generated" : "Previz"}</span>
+        {forcePreviz || project.overlaysHidden ? null : <OverlayLayer overlays={project.overlays} t={t} selectedId={selectedOverlay} onMove={onMoveOverlay} />}
+        <span className={cn("pointer-events-none absolute right-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-bold text-white shadow", showVideo ? "bg-brand-700" : "bg-black/60")}>{showVideo ? "Generated" : "Animatic"}</span>
       </FitFrame>
       {(project.render.music ?? []).map((m) => (
         <MusicTrack key={m.id} clip={m} />

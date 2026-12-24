@@ -1,15 +1,18 @@
 "use client";
-
+// Video: two layers. The video layer is generated from the animatic; the titles layer is drawn by the
+// app on top of it (lib/overlay.ts), so its spelling and timing stay exact and editable.
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowsClockwise,
   CaretLeft,
   Check,
   CircleNotch,
-  Coins,
+  ClosedCaptioning,
   Copy,
   DownloadSimple,
   Export,
+  Eye,
+  EyeSlash,
   FilmStrip,
   FilmSlate,
   Link as LinkIcon,
@@ -20,6 +23,7 @@ import {
   Record,
   SkipBack,
   SpeakerHigh,
+  Tag,
   TextAa,
   Trash,
   UploadSimple,
@@ -33,21 +37,24 @@ import { Chip, Segmented } from "@/components/ui/chip";
 import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api, uploadFile } from "@/lib/api";
-import { CAMERA_COLOR, shotLabel } from "@/lib/camera";
-import { buildSegments, collectSegment, compilePrompt, segmentReferences, shotsInRange, type PromptRef } from "@/lib/render";
+import { shotLabel } from "@/lib/camera";
+import { buildSegments, collectSegment, compilePrompt, previzKey, segmentReferences, shotsInRange, type PromptRef } from "@/lib/render";
+import { newOverlay, TEXT_STYLES } from "@/lib/overlay";
 import { promptPack } from "@/lib/prompt-pack";
 import { aspectRatio } from "@/lib/scene-state";
 import { useProjects } from "@/lib/store";
 import { useEditor } from "@/lib/editor-store";
 import { useCredits } from "@/lib/use-credits";
-import { VIDEO_MODELS, type MusicClip, type Project, type RenderSegment, type TextOverlay, type VideoJob } from "@/lib/types";
+import { VIDEO_MODELS, type MusicClip, type OverlayClip, type Project, type RenderSegment, type TextItem, type VideoJob } from "@/lib/types";
 import { clipSeconds, MAX_CLIP_SECONDS, perSecond, supports, VIDEO_OPTIONS, videoOption, type VideoMode, type VideoOptionId } from "@/lib/video-options";
 import { cn, formatTime, uid } from "@/lib/utils";
+import { HistoryControls } from "../history-controls";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
 import { Lanes, type LaneItem } from "../render/lanes";
 import { SequencePlayer } from "../render/sequence-player";
 import { recordPreview } from "../render/recorder";
 
+type Layer = "video" | "titles";
 type Sel = { kind: "seg" | "text" | "music"; id: string } | null;
 type PanelId = "generate" | "prompt" | "chunk" | "style" | "text" | "volume" | "export" | "library" | null;
 /** A render as the server keeps it: the library lists every one, so no paid render is ever lost. */
@@ -57,7 +64,7 @@ const elapsed = (iso: string) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-const TEXT_COLORS = ["#ffffff", "#facc15", "#7ab82b", "#3ba7f5", "#f25ca2", "#ff7a59", "#16210c"];
+const TEXT_COLORS: Record<string, string> = { "#ffffff": "White", "#facc15": "Yellow", "#7ab82b": "Green", "#3ba7f5": "Blue", "#f25ca2": "Pink", "#ff7a59": "Coral", "#16210c": "Black" };
 
 function dataUrlToFile(url: string, name: string): File {
   const [head, b64] = url.split(",");
@@ -91,7 +98,7 @@ function useRenderPlayback(duration: number) {
   }, [playing, duration]);
 }
 
-export function RenderEditor({ project, onClose }: { project: Project; onClose: () => void }) {
+export function VideoEditor({ project, onClose }: { project: Project; onClose: () => void }) {
   const update = useProjects((s) => s.update);
   const credits = useCredits();
   const t = useEditor((s) => s.t);
@@ -102,9 +109,11 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   const musicInput = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
   const [sel, setSel] = useState<Sel>(null);
+  const [layer, setLayer] = useState<Layer>("video");
   const [panel, setPanel] = useState<PanelId>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
+  const [batch, setBatch] = useState<{ at: number; of: number } | null>(null);
   const [exportUrl, setExportUrl] = useState<{ url: string; name: string } | null>(null);
   const { chunk, model } = project.render;
   // Only offer the models this server has keys for; older projects stored "seedance" / "minimax".
@@ -119,7 +128,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
 
   const segments = useMemo(() => buildSegments(project, chunk, project.render.segments), [project, chunk]);
   const duration = Math.max(1, ...segments.map((s) => s.end));
-  const texts = project.render.texts ?? [];
+  const titles = project.overlays;
   const music = project.render.music ?? [];
   useRenderPlayback(duration);
 
@@ -130,15 +139,26 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   }, [project.id]);
 
   const seg = sel?.kind === "seg" ? segments.find((s) => s.id === sel.id) : undefined;
-  const text = sel?.kind === "text" ? texts.find((x) => x.id === sel.id) : undefined;
+  const text = sel?.kind === "text" ? titles.find((x) => x.id === sel.id) : undefined;
   const track = sel?.kind === "music" ? music.find((x) => x.id === sel.id) : undefined;
 
+  // Renders, captures and jobs are not edits: undo never takes away something that was paid for.
   const saveSegment = (id: string, patch: Partial<RenderSegment>) =>
+    update(
+      project.id,
+      (d) => {
+        const all = buildSegments(d, d.render.chunk, d.render.segments);
+        d.render.segments = all.map((s) => (s.id === id ? { ...s, ...patch } : s));
+      },
+      { track: false },
+    );
+  /** The project as it is now, for work that outlives a render (capturing and submitting several sequences). */
+  const latest = () => useProjects.getState().projects[project.id] ?? project;
+  const patchTitle = (id: string, fn: (x: OverlayClip) => void) =>
     update(project.id, (d) => {
-      const all = buildSegments(d, d.render.chunk, d.render.segments);
-      d.render.segments = all.map((s) => (s.id === id ? { ...s, ...patch } : s));
+      const x = d.overlays.find((o) => o.id === id);
+      if (x) fn(x);
     });
-  const patchText = (id: string, fn: (x: TextOverlay) => void) => update(project.id, (d) => fn((d.render.texts ??= []).find((x) => x.id === id)!));
   const patchMusic = (id: string, fn: (x: MusicClip) => void) => update(project.id, (d) => fn((d.render.music ??= []).find((x) => x.id === id)!));
 
   /* ── Render library (server) ── */
@@ -159,14 +179,18 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     const toJob = (j: LibraryJob): VideoJob => ({ id: j.id, model: j.model, status: j.status, credits: j.credits, refunded: j.refunded, error: j.error, createdAt: j.createdAt });
     const plan = segments.flatMap((s) => {
       if (s.videoUrl || pending(s)) return [];
-      const latest = jobs.find((j) => j.segmentId === s.id && (j.status === "queued" || j.status === "running" || (j.status === "succeeded" && j.videoUrl)));
-      return latest ? [{ id: s.id, patch: { job: toJob(latest), ...(latest.status === "succeeded" && latest.videoUrl ? { videoUrl: latest.videoUrl } : {}) } }] : [];
+      const newest = jobs.find((j) => j.segmentId === s.id && (j.status === "queued" || j.status === "running" || (j.status === "succeeded" && j.videoUrl)));
+      return newest ? [{ id: s.id, patch: { job: toJob(newest), ...(newest.status === "succeeded" && newest.videoUrl ? { videoUrl: newest.videoUrl } : {}) } }] : [];
     });
     if (!plan.length) return;
-    update(project.id, (d) => {
-      const all = buildSegments(d, d.render.chunk, d.render.segments);
-      d.render.segments = all.map((s) => ({ ...s, ...(plan.find((x) => x.id === s.id)?.patch ?? {}) }));
-    });
+    update(
+      project.id,
+      (d) => {
+        const all = buildSegments(d, d.render.chunk, d.render.segments);
+        d.render.segments = all.map((s) => ({ ...s, ...(plan.find((x) => x.id === s.id)?.patch ?? {}) }));
+      },
+      { track: false },
+    );
     const found = plan.filter((x) => x.patch.videoUrl).length;
     if (found) toast(`Found ${found} finished render${found > 1 ? "s" : ""} in your library and put ${found > 1 ? "them" : "it"} on the timeline.`, "success");
   };
@@ -187,7 +211,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
           const r = await api<{ job: { status: VideoJob["status"]; videoUrl: string | null; error?: string; refunded?: boolean } }>(`/api/video/jobs/${s.job!.id}`);
           if (r.job.status !== s.job!.status || r.job.videoUrl) {
             saveSegment(s.id, { job: { ...s.job!, status: r.job.status, error: r.job.error, refunded: r.job.refunded }, ...(r.job.videoUrl ? { videoUrl: r.job.videoUrl } : {}) });
-            if (r.job.status === "succeeded") (toast("A sequence finished rendering and replaced its previz", "success"), loadLibrary());
+            if (r.job.status === "succeeded") (toast("A sequence is ready and now plays in place of its animatic", "success"), loadLibrary());
             if (r.job.status === "failed" || r.job.status === "cancelled") toast(`Render ${r.job.status}. Credits refunded. ${r.job.error ?? ""}`, "error");
           }
         } catch {
@@ -206,30 +230,32 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   }, [runningKey]);
 
   /* ── Actions ── */
-  const capturePreviz = async (s: RenderSegment) => {
-    if (!player.current) return;
+  type Capture = Required<Pick<RenderSegment, "previzUrl" | "frameUrl" | "previzKey">>;
+  /** Film the animatic for one sequence, without titles: the video model must not copy them. */
+  const capturePreviz = async (s: RenderSegment): Promise<Capture | null> => {
+    if (!player.current) return null;
     setBusy(`previz:${s.id}`);
     setProgress(0);
     try {
+      const key = previzKey(latest(), s);
       const { blob, firstFrame, mime } = await recordPreview({ container: player.current, from: s.start, to: s.end, width: 720, aspect: aspectRatio(project), forcePreviz: true, onProgress: setProgress });
       const vid = await uploadFile(new File([blob], `previz-${s.id}.${mime.includes("mp4") ? "mp4" : "webm"}`, { type: mime }), "video");
       const img = await uploadFile(dataUrlToFile(firstFrame, `frame-${s.id}.jpg`), "image");
-      saveSegment(s.id, { previzUrl: vid.url, frameUrl: img.url });
-      toast(vid.local ? "Previz captured on this device. Connect Supabase storage so the video model can use it." : "Previz captured and attached.", "success");
+      const shot: Capture = { previzUrl: vid.url, frameUrl: img.url, previzKey: key };
+      saveSegment(s.id, shot);
+      return shot;
     } catch (e) {
       toast(e instanceof Error ? e.message : "Capture failed", "error");
+      return null;
     } finally {
       setBusy(null);
     }
   };
-
-  // Every segment still without a recorded previz, one after another (each records in real time).
-  const captureAll = async () => {
-    for (const s of segments.filter((x) => !x.previzUrl)) await capturePreviz(s);
-  };
+  /** Captured, and the animatic has not changed since. */
+  const isCaptured = (s: RenderSegment) => !!s.previzUrl && !!s.frameUrl && s.previzKey === previzKey(project, s);
 
   // Characters, the set picture nearest each shot's camera, the beat/shot look and the style frame.
-  const references = (s: RenderSegment) => segmentReferences(project, s);
+  const references = (s: RenderSegment) => segmentReferences(latest(), s);
 
   // Bundled sample pictures (/samples/...) are not uploads, and providers fetch only uploads: copy each to the user's
   // storage once, point the project at the copy, and send that.
@@ -248,18 +274,25 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
         d.characters.forEach(swap);
         d.environments.forEach(swap);
         swap(d.style);
-      });
+      }, { track: false });
     return refs.map((r) => ({ ...r, url: copies.get(r.url) ?? r.url }));
   };
 
-  const generate = async (s: RenderSegment) => {
+  const generate = async (target: RenderSegment): Promise<boolean> => {
+    let s = target;
+    // The animatic is filmed when it is needed: the first time, and again after it was changed.
+    if (!isCaptured(s)) {
+      const shot = await capturePreviz(s);
+      if (!shot) return false;
+      s = { ...s, ...shot };
+    }
     setBusy(`gen:${s.id}`);
     try {
       // Providers fetch only uploaded media. The previz frame leads the pictures when the model can't take the previz video.
       const uploaded = (u?: string) => !!u && u.startsWith("/media/");
       const frameMode = videoMode === "frame";
-      if (frameMode && !uploaded(s.frameUrl)) throw new Error("First-frame mode needs the previz captured (and uploaded) first.");
-      const sendVideo = !frameMode && !!genInfo.video && uploaded(s.previzUrl);
+      if (!uploaded(s.frameUrl) || !uploaded(s.previzUrl)) throw new Error("The animatic could not be uploaded, so nothing was sent and no credits were used. Check that storage is set up.");
+      const sendVideo = !frameMode && !!genInfo.video;
       // The prompt names the pictures in the order they are sent, so build that list once.
       const frame: PromptRef[] = !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: s.frameUrl!, kind: "frame" }] : [];
       const sent = frameMode ? frame : [...frame, ...(await adoptBundled(references(s))).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
@@ -269,7 +302,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
         option: genModel,
         seconds: clipSeconds(s.end - s.start),
         aspect: project.aspect,
-        prompt: compilePrompt(project, s, genInfo.prompt, { refs: sent, video: sendVideo, frame: frameMode }),
+        prompt: compilePrompt(latest(), s, genInfo.prompt, { refs: sent, video: sendVideo, frame: frameMode }),
         mode: videoMode,
         previzUrl: sendVideo ? s.previzUrl : undefined,
         referenceImageUrls: sent.map((r) => r.url),
@@ -277,23 +310,49 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
         requestKey: `${s.id}-${genModel}-${videoMode[0]}-${Math.round(s.start * 10)}-${Math.round(s.end * 10)}-${s.previzUrl?.slice(-12) ?? "np"}-${Date.now().toString(36).slice(0, -3)}`.replace(/[^\w-]/g, "_").slice(0, 128),
       });
       saveSegment(s.id, { job: r.job });
-      setPanel(null);
       if (r.job.status === "failed") toast(`${genInfo.label} refused the request. Credits refunded. ${r.job.error ?? ""}`, "error");
       else if (r.job.status === "needs_review") toast(r.job.error ?? "Submission could not be confirmed. Check the provider dashboard before retrying.", "error");
-      else toast(`Rendering with ${genInfo.label}: ${r.job.credits} credits. It replaces the previz when it's done.`, "success");
+      else toast(`Rendering with ${genInfo.label}: ${r.job.credits} credits. It takes the animatic's place when it's done.`, "success");
       loadLibrary();
+      return r.job.status !== "failed" && r.job.status !== "needs_review";
     } catch (e) {
       toast(e instanceof Error ? e.message : "Generation failed", "error");
+      return false;
     } finally {
       setBusy(null);
     }
   };
 
-  const addText = () => {
-    const id = uid("tx");
-    update(project.id, (d) => (d.render.texts ??= []).push({ id, start: t, end: Math.min(duration, t + 3), text: "Your title", position: "center", style: "title", color: "#ffffff" }));
-    setSel({ kind: "text", id });
+  /** One sequence after another. The first problem stops the rest, so it cannot repeat and cost more. */
+  const generateAll = async (list: RenderSegment[]) => {
+    setPanel(null);
+    for (let i = 0; i < list.length; i++) {
+      setBatch(list.length > 1 ? { at: i + 1, of: list.length } : null);
+      if (!(await generate(list[i]))) {
+        if (i < list.length - 1) toast(`Stopped. ${list.length - 1 - i} more sequence${list.length - i > 2 ? "s were" : " was"} not sent.`, "error");
+        break;
+      }
+    }
+    setBatch(null);
+  };
+
+  const addTitle = (style: TextItem["style"]) => {
+    const start = Math.min(t, Math.max(0, duration - 0.5));
+    const o = newOverlay(style, start, Math.min(duration, start + 3));
+    update(project.id, (d) => {
+      d.overlays.push(o);
+      d.overlaysHidden = undefined;
+    });
+    setLayer("titles");
+    setSel({ kind: "text", id: o.id });
     setPanel("text");
+    // The entrance starts invisible: move the playhead to where the new title is fully on screen.
+    setT(Math.min(o.end - 0.05, o.start + 0.6));
+  };
+  const removeTitle = (id: string) => {
+    update(project.id, (d) => void (d.overlays = d.overlays.filter((x) => x.id !== id)));
+    setSel(null);
+    setPanel(null);
   };
 
   const addMusic = async (file: File) => {
@@ -302,7 +361,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
       const id = uid("mu");
       update(project.id, (d) => (d.render.music ??= []).push({ id, start: 0, end: duration, name: file.name.replace(/\.[^.]+$/, ""), url, volume: 0.6 }));
       setSel({ kind: "music", id });
-      if (local && file.size >= 4 * 1024 * 1024) toast("Large music files stay on this device until R2 storage is set up.");
+      if (local && file.size >= 4 * 1024 * 1024) toast("Large music files stay on this device until storage is set up.");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Upload failed", "error");
     }
@@ -325,7 +384,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
     setProgress(0);
     setSel(null);
     try {
-      const { blob, mime } = await recordPreview({ container: player.current, from: 0, to: duration, width: 1080, aspect: aspectRatio(project), texts, audio: true, onProgress: setProgress });
+      const { blob, mime } = await recordPreview({ container: player.current, from: 0, to: duration, width: 1080, aspect: aspectRatio(project), overlays: project.overlaysHidden ? [] : titles, audio: true, onProgress: setProgress });
       const name = `${project.title.replace(/\W+/g, "-").toLowerCase()}.${mime.includes("mp4") ? "mp4" : "webm"}`;
       setExportUrl({ url: URL.createObjectURL(blob), name });
       setPanel("export");
@@ -337,7 +396,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   };
 
   const exportPlan = () => {
-    const payload = { app: "frontyr.ai", exportedAt: new Date().toISOString(), project: { id: project.id, title: project.title, aspect: project.aspect, style: project.style, characters: project.characters, environments: project.environments }, texts, music, segments: segments.map((s) => ({ ...s, data: collectSegment(project, s), prompt: compilePrompt(project, s, model) })) };
+    const payload = { app: "frontyr.ai", exportedAt: new Date().toISOString(), project: { id: project.id, title: project.title, aspect: project.aspect, style: project.style, characters: project.characters, environments: project.environments }, overlays: titles, music, segments: segments.map((s) => ({ ...s, data: collectSegment(project, s), prompt: compilePrompt(project, s, model) })) };
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
     a.download = `${project.title.replace(/\W+/g, "-").toLowerCase()}-render-plan.json`;
@@ -357,70 +416,83 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
 
   /* ── Lanes ── */
   const items: LaneItem[] = [
+    ...titles.map((x) => ({ id: x.id, lane: "titles", start: x.start, end: x.end, label: x.content.text.replace(/\s+/g, " "), color: x.content.color === "#ffffff" ? "#9aa58f" : x.content.color, editable: true })),
     ...segments.map((s, i) => {
-      const beat = project.timeline.beats.find((b) => b.id === s.beatId);
-      const st = s.job?.status;
+      const name = `${i + 1}. ${project.timeline.beats.find((b) => b.id === s.beatId)?.title ?? ""}`;
       return {
         id: s.id,
         lane: "video",
         start: s.start,
         end: s.end,
-        label: pending(s) ? `#${i + 1} ${beat?.title ?? ""} · rendering ${elapsed(s.job!.createdAt)}` : s.videoUrl ? `#${i + 1} ${beat?.title ?? ""}` : `#${i + 1} ${beat?.title ?? ""} · previz`,
-        color: s.videoUrl ? "#16b8a6" : (beat?.color ?? "#7ab82b"),
+        label: pending(s) ? `${name} · generating ${elapsed(s.job!.createdAt)}` : s.videoUrl ? name : `${name} · animatic`,
+        color: s.videoUrl ? "#7ab82b" : "#c3cbb9",
         striped: !s.videoUrl,
         thumb: s.frameUrl,
-        badge: st === "queued" || st === "running" ? <CircleNotch weight="bold" className="size-3.5 shrink-0 animate-spin" /> : s.videoUrl ? <Check weight="bold" className="size-3.5 shrink-0" /> : null,
+        badge: pending(s) ? <CircleNotch weight="bold" className="size-3.5 shrink-0 animate-spin" /> : s.videoUrl ? <Check weight="bold" className="size-3.5 shrink-0 text-brand-700" /> : null,
       };
     }),
-    ...texts.map((x) => ({ id: x.id, lane: "text", start: x.start, end: x.end, label: x.text, color: "#f25ca2", editable: true })),
-    ...music.map((m) => ({ id: m.id, lane: "music", start: m.start, end: m.end, label: m.name, color: "#8b6cf6", editable: true })),
+    ...music.map((m) => ({ id: m.id, lane: "music", start: m.start, end: m.end, label: m.name, color: "#64748b", editable: true })),
   ];
+  // Top of the stack first, as it is seen.
   const lanes = [
-    { id: "video", label: "Video", icon: FilmStrip, color: "#16b8a6", height: 54 },
-    { id: "text", label: "Text", icon: TextAa, color: "#f25ca2", onAdd: addText },
-    { id: "music", label: "Music", icon: MusicNotes, color: "#8b6cf6", onAdd: () => musicInput.current?.click() },
+    { id: "titles", label: "Titles", icon: TextAa, onAdd: () => addTitle("title") },
+    { id: "video", label: "Video", icon: FilmStrip, height: 54 },
+    { id: "music", label: "Music", icon: MusicNotes, onAdd: () => musicInput.current?.click() },
   ];
 
   /* ── Tools ── */
+  const todo = segments.filter((s) => !s.videoUrl && !pending(s));
+  // What the Generate panel acts on: the selected sequence, or every one that has no video yet.
+  const wanted = seg ? [seg] : todo;
+  const tooLong = wanted.filter((s) => s.end - s.start > MAX_CLIP_SECONDS + 0.05);
+  const targets = wanted.filter((s) => !tooLong.includes(s) && !pending(s));
+  const costOf = (id: VideoOptionId, mode: VideoMode) => targets.reduce((n, s) => n + Math.ceil(perSecond(id, mode) * clipSeconds(s.end - s.start) - 1e-9), 0);
+  const cost = costOf(genModel, videoMode);
+  const seconds = targets.reduce((n, s) => n + clipSeconds(s.end - s.start), 0);
+
   let tools: Tool[];
   if (seg) {
     tools = [
-      { id: "gen", label: "Generate", icon: MagicWand, color: "#16b8a6", active: panel === "generate", onClick: () => toggle("generate") },
-      { id: "prompt", label: "Prompt", icon: FilmSlate, color: "#3ba7f5", active: panel === "prompt", onClick: () => toggle("prompt") },
-      { id: "library", label: "Library", icon: Stack, color: "#16b8a6", active: panel === "library", onClick: () => (loadLibrary(), toggle("library")) },
-      { id: "previz", label: "Capture previz", icon: Record, color: "#ff7a59", disabled: !!busy, onClick: () => capturePreviz(seg) },
-      { id: "replace", label: "Replace", icon: UploadSimple, color: "#8b6cf6", onClick: () => videoInput.current?.click() },
-      ...(seg.videoUrl ? [{ id: "rm", label: "Back to previz", icon: Trash, danger: true, onClick: () => saveSegment(seg.id, { videoUrl: undefined }) } as Tool] : []),
+      { id: "gen", label: seg.videoUrl ? "Generate again" : "Generate", icon: MagicWand, active: panel === "generate", disabled: !!busy, onClick: () => toggle("generate") },
+      { id: "prompt", label: "Prompt", icon: FilmSlate, active: panel === "prompt", onClick: () => toggle("prompt") },
+      { id: "library", label: "Library", icon: Stack, active: panel === "library", onClick: () => (loadLibrary(), toggle("library")) },
+      { id: "replace", label: "Upload", icon: UploadSimple, onClick: () => videoInput.current?.click() },
+      ...(seg.videoUrl ? [{ id: "rm", label: "Use animatic", icon: Trash, danger: true, onClick: () => saveSegment(seg.id, { videoUrl: undefined }) } as Tool] : []),
     ];
   } else if (text) {
     tools = [
-      { id: "edit", label: "Edit text", icon: TextAa, color: "#f25ca2", active: panel === "text", onClick: () => toggle("text") },
-      { id: "dup", label: "Duplicate", icon: Copy, color: "#64748b", onClick: () => update(project.id, (d) => (d.render.texts ??= []).push({ ...text, id: uid("tx"), start: text.end, end: text.end + (text.end - text.start) })) },
-      { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => (update(project.id, (d) => void (d.render.texts = (d.render.texts ?? []).filter((x) => x.id !== text.id))), setSel(null), setPanel(null)) },
+      { id: "edit", label: "Edit", icon: TextAa, active: panel === "text", onClick: () => toggle("text") },
+      { id: "dup", label: "Duplicate", icon: Copy, onClick: () => update(project.id, (d) => void d.overlays.push({ ...structuredClone(text), id: uid("ov"), start: text.end, end: text.end + (text.end - text.start) })) },
+      { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => removeTitle(text.id) },
     ];
   } else if (track) {
     tools = [
-      { id: "vol", label: "Volume", icon: SpeakerHigh, color: "#8b6cf6", active: panel === "volume", onClick: () => toggle("volume") },
-      { id: "rep", label: "Replace", icon: ArrowsClockwise, color: "#3ba7f5", onClick: () => (update(project.id, (d) => void (d.render.music = (d.render.music ?? []).filter((x) => x.id !== track.id))), musicInput.current?.click()) },
+      { id: "vol", label: "Volume", icon: SpeakerHigh, active: panel === "volume", onClick: () => toggle("volume") },
+      { id: "rep", label: "Replace", icon: ArrowsClockwise, onClick: () => (update(project.id, (d) => void (d.render.music = (d.render.music ?? []).filter((x) => x.id !== track.id))), musicInput.current?.click()) },
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => (update(project.id, (d) => void (d.render.music = (d.render.music ?? []).filter((x) => x.id !== track.id))), setSel(null), setPanel(null)) },
+    ];
+  } else if (layer === "titles") {
+    tools = [
+      { id: "title", label: "Title", icon: TextAa, onClick: () => addTitle("title") },
+      { id: "caption", label: "Caption", icon: ClosedCaptioning, onClick: () => addTitle("caption") },
+      { id: "label", label: "Label", icon: Tag, onClick: () => addTitle("label") },
+      { id: "show", label: project.overlaysHidden ? "Show layer" : "Hide layer", icon: project.overlaysHidden ? EyeSlash : Eye, active: !!project.overlaysHidden, onClick: () => update(project.id, (d) => void (d.overlaysHidden = d.overlaysHidden ? undefined : true)) },
     ];
   } else {
     tools = [
-      { id: "chunk", label: `≤ ${chunk}s cuts`, icon: FilmStrip, color: "#16b8a6", active: panel === "chunk", onClick: () => toggle("chunk") },
-      { id: "library", label: "Library", icon: Stack, color: "#16b8a6", active: panel === "library", onClick: () => (loadLibrary(), toggle("library")) },
-      { id: "capall", label: "Capture all", icon: Record, color: "#ff7a59", disabled: !!busy || segments.every((x) => x.previzUrl), onClick: captureAll },
-      { id: "music", label: "Music", icon: MusicNotes, color: "#8b6cf6", onClick: () => musicInput.current?.click() },
-      { id: "text", label: "Text", icon: TextAa, color: "#f25ca2", onClick: addText },
-      { id: "style", label: "Prompt style", icon: VideoCamera, color: "#3ba7f5", active: panel === "style", onClick: () => toggle("style") },
-      { id: "pack", label: "Prompt pack", icon: DownloadSimple, color: "#16b8a6", onClick: downloadPack },
-      { id: "export", label: "Export", icon: Export, color: "#ff7a59", disabled: !!busy, onClick: doExport },
+      { id: "gen", label: "Generate", icon: MagicWand, active: panel === "generate", disabled: !!busy || !todo.length, onClick: () => toggle("generate") },
+      { id: "library", label: "Library", icon: Stack, active: panel === "library", onClick: () => (loadLibrary(), toggle("library")) },
+      { id: "music", label: "Music", icon: MusicNotes, onClick: () => musicInput.current?.click() },
+      { id: "chunk", label: "Length", icon: FilmStrip, active: panel === "chunk", onClick: () => toggle("chunk") },
+      { id: "style", label: "Prompt style", icon: VideoCamera, active: panel === "style", onClick: () => toggle("style") },
+      { id: "pack", label: "Prompt pack", icon: DownloadSimple, onClick: downloadPack },
     ];
   }
 
-  const segSeconds = seg ? clipSeconds(seg.end - seg.start) : chunk;
-  const tooLong = !!seg && seg.end - seg.start > MAX_CLIP_SECONDS + 0.05;
-  const cost = Math.ceil(perSecond(genModel, videoMode) * segSeconds - 1e-9);
-  const panelTitle: Record<string, string> = { generate: "Generate this sequence", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Text overlay", volume: "Music volume", export: "Export ready", library: "Render library" };
+  const panelTitle: Record<string, string> = { generate: seg ? "Generate this sequence" : "Generate the video", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Title", volume: "Music volume", export: "Export ready", library: "Library" };
+  const ready = segments.filter((s) => s.videoUrl).length;
+  const allReady = ready === segments.length && segments.length > 0;
+  const capturing = !!busy?.startsWith("previz:");
 
   return (
     <div className="flex h-dvh flex-col bg-background">
@@ -428,27 +500,31 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
       <input ref={videoInput} type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => e.target.files?.[0] && replaceVideo(e.target.files[0])} />
 
       <header className="flex items-center gap-2 px-3 pb-2 pt-[max(env(safe-area-inset-top),10px)]">
-        <button onClick={onClose} aria-label="Close render editor" className="grid size-10 place-items-center rounded-full bg-white shadow-sm active:scale-90">
+        <button onClick={onClose} aria-label="Close the Video stage" className="grid size-10 shrink-0 place-items-center rounded-full bg-white shadow-sm active:scale-90">
           <X weight="bold" className="size-5" />
         </button>
-        <div className="min-w-0 flex-1 text-center">
-          <p className="truncate text-[15px] font-extrabold leading-tight">Render</p>
-          <p className="text-[10.5px] font-bold text-muted-foreground">
-            {segments.filter((s) => s.videoUrl).length}/{segments.length} sequences generated
-            {running.length ? ` · ${running.length} rendering` : ""}
-          </p>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[15px] font-extrabold leading-tight">Video</h1>
+          <p className="truncate text-[11px] font-semibold text-muted-foreground">{credits.balance ?? "—"} credits</p>
         </div>
-        <span className="flex h-10 items-center gap-1.5 rounded-full bg-[#16210c] px-3 text-sm font-extrabold text-white">
-          <Coins weight="fill" className="size-4 text-amber-300" /> {credits.balance ?? "—"}
-        </span>
+        <HistoryControls project={project} disabled={!!busy} />
+        {/* Export is the main button once every sequence is there; until then, Generate is. */}
+        <Button variant={allReady ? "primary" : "secondary"} className="h-10 rounded-full px-3.5 font-extrabold" disabled={!!busy} onClick={doExport}>
+          <Export weight="fill" /> Export
+        </Button>
       </header>
 
       <div className="relative mx-2 h-[50dvh] shrink-0 overflow-hidden rounded-[26px] bg-[#1b2413]">
-        <SequencePlayer ref={player} project={project} segments={segments} forcePreviz={busy?.startsWith("previz:")} />
-        {busy === "export" || busy?.startsWith("previz:") ? (
-          <div className="absolute inset-x-6 top-4 rounded-full bg-black/60 p-1.5 backdrop-blur">
-            <div className="h-2 rounded-full bg-brand-gradient transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
-            <p className="pt-1 text-center text-[10.5px] font-extrabold text-white">{busy === "export" ? "Exporting in real time…" : "Capturing previz…"}</p>
+        <SequencePlayer ref={player} project={project} segments={segments} forcePreviz={capturing} selectedOverlay={text?.id} onMoveOverlay={(id, offset) => patchTitle(id, (x) => void (x.pin.offset = offset))} />
+        {busy ? (
+          <div className="absolute inset-x-6 top-4 rounded-2xl bg-black/70 p-2.5 backdrop-blur" role="status">
+            <div className="h-2 overflow-hidden rounded-full bg-white/20">
+              <div className="h-full rounded-full bg-brand-gradient transition-all" style={{ width: `${Math.round((busy.startsWith("gen:") ? 1 : progress) * 100)}%` }} />
+            </div>
+            <p className="pt-1.5 text-center text-xs font-bold text-white">
+              {batch ? `Sequence ${batch.at} of ${batch.of}: ` : ""}
+              {busy === "export" ? "Exporting in real time" : capturing ? "filming the animatic" : "sending it to the video model"}
+            </p>
           </div>
         ) : null}
         <div className="absolute inset-x-0 bottom-2.5 flex justify-center">
@@ -466,6 +542,30 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
         </div>
       </div>
 
+      {/* The two layers: tapping one shows its tools */}
+      <div className="flex gap-1.5 px-2 pt-2" role="tablist" aria-label="Layers">
+        {(
+          [
+            { id: "video", label: "Video", note: `${ready} of ${segments.length} generated${running.length ? `, ${running.length} running` : ""}`, icon: FilmStrip },
+            { id: "titles", label: "Titles", note: project.overlaysHidden ? "Hidden" : `${titles.length} on top`, icon: TextAa },
+          ] as const
+        ).map((l) => (
+          <button
+            key={l.id}
+            role="tab"
+            aria-selected={layer === l.id}
+            onClick={() => (setLayer(l.id), setSel(null), setPanel(null))}
+            className={cn("flex h-12 flex-1 items-center gap-2.5 rounded-2xl px-3 text-left transition", layer === l.id ? "bg-brand-100 text-brand-800" : "bg-white text-foreground/80")}
+          >
+            <l.icon weight="fill" className="size-5 shrink-0" />
+            <span className="min-w-0">
+              <span className="block text-[13px] font-extrabold leading-tight">{l.label}</span>
+              <span className="block truncate text-[11px] font-medium">{l.note}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+
       <div className="relative flex min-h-0 flex-1 flex-col pt-2">
         <Lanes
           lanes={lanes}
@@ -476,26 +576,26 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
             setPanel(null);
             if (!id) return setSel(null);
             const it = items.find((i) => i.id === id);
-            setSel(it ? { kind: it.lane === "video" ? "seg" : it.lane === "text" ? "text" : "music", id } : null);
+            setSel(it ? { kind: it.lane === "video" ? "seg" : it.lane === "titles" ? "text" : "music", id } : null);
+            setLayer(it?.lane === "titles" ? "titles" : "video");
           }}
           onMove={(id, s, e) => {
-            if (texts.some((x) => x.id === id)) patchText(id, (x) => ((x.start = s), (x.end = Math.min(duration, e))));
+            if (titles.some((x) => x.id === id)) patchTitle(id, (x) => ((x.start = s), (x.end = Math.min(duration, e))));
             else patchMusic(id, (x) => ((x.start = s), (x.end = e)));
           }}
         />
-        <ToolPanel open={!!panel} title={panel ? panelTitle[panel] : ""} onClose={() => setPanel(null)} tone="#16b8a6">
-          {panel === "generate" && seg ? (
+        <ToolPanel open={!!panel} title={panel ? panelTitle[panel] : ""} onClose={() => setPanel(null)}>
+          {panel === "generate" ? (
             <div className="space-y-3">
-              <div className="no-scrollbar -mx-4 flex snap-x gap-2 overflow-x-auto px-4">
+              <div className="no-scrollbar -mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 py-1">
                 {offered.map((id) => {
                   const m = VIDEO_OPTIONS[id];
                   const on = genModel === id;
                   return (
-                    <button key={id} onClick={() => update(project.id, (d) => void (d.render.genModel = id))} className={cn("w-[150px] shrink-0 snap-start rounded-[18px] p-3 text-left transition", on ? "text-white shadow-md" : "")} style={{ background: on ? m.color : `${m.color}18`, color: on ? undefined : m.color }}>
-                      <VideoCamera weight="fill" className="size-6" />
-                      <span className="mt-1 block text-[14px] font-extrabold leading-tight">{m.label}</span>
-                      <span className={cn("block text-[11px]", on ? "text-white/85" : "text-foreground/60")}>
-                        {m.resolution} · {segSeconds}s · {Math.ceil(perSecond(id, videoMode === "frame" && supports(id, "frame") ? "frame" : "reference") * segSeconds - 1e-9)} credits
+                    <button key={id} onClick={() => update(project.id, (d) => void (d.render.genModel = id))} aria-pressed={on} className={cn("w-[150px] shrink-0 snap-start rounded-[18px] p-3 text-left transition", on ? "bg-brand-100 text-brand-900 ring-2 ring-brand-500" : "bg-muted")}>
+                      <span className="block text-[14px] font-extrabold leading-tight">{m.label}</span>
+                      <span className="mt-0.5 block text-[11px]">
+                        {m.resolution} · {costOf(id, videoMode === "frame" && supports(id, "frame") ? "frame" : "reference")} credits
                       </span>
                     </button>
                   );
@@ -508,49 +608,51 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
                     value={videoMode}
                     onChange={(v) => update(project.id, (d) => void (d.render.videoMode = v))}
                     options={[
-                      { value: "reference", label: `Block-out video · ${Math.ceil(perSecond(genModel, "reference") * segSeconds - 1e-9)}` },
-                      { value: "frame", label: `First frame · ${Math.ceil(perSecond(genModel, "frame") * segSeconds - 1e-9)}` },
+                      { value: "reference", label: `Whole animatic · ${costOf(genModel, "reference")}` },
+                      { value: "frame", label: `First frame only · ${costOf(genModel, "frame")}` },
                     ]}
                   />
                   <p className="text-[11px] leading-snug text-muted-foreground">
                     {videoMode === "frame"
-                      ? "Half the credits: the model starts on your block-out's first frame and follows the written blocking, spacing and acting. Best for single-shot clips."
-                      : "The model follows the whole block-out video (motion, cuts and timing) plus the character and set pictures."}
+                      ? "Half the credits: the model starts on the animatic's first frame and follows the written blocking and acting. Best for single-shot clips."
+                      : "The model follows the animatic's motion, cuts and timing, and takes the look from your pictures."}
                   </p>
                 </div>
               ) : null}
-              <div className="space-y-1.5">
-                <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted-foreground">Sent with the prompt</p>
-                <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
-                  <Attachment label="Previz" url={seg.frameUrl} ok={!!seg.previzUrl} hint={seg.previzUrl ? (seg.previzUrl.startsWith("/media/") ? (genInfo.video && videoMode === "reference" ? "3D motion ref" : "first frame only") : "local only") : "tap Capture previz"} icon={<Record weight="fill" className="size-5" />} />
-                  {(videoMode === "frame" ? [] : references(seg)).map((r) => (
-                    <Attachment key={r.label} label={r.label} url={r.url} ok hint="reference" icon={<ImageIcon weight="fill" className="size-5" />} />
-                  ))}
+              {seg ? (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold text-muted-foreground">Sent with the prompt</p>
+                  <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
+                    <Attachment label="Animatic" url={seg.frameUrl} hint={isCaptured(seg) ? "ready" : "filmed when you generate"} icon={<Record weight="fill" className="size-5" />} />
+                    {(videoMode === "frame" ? [] : references(seg)).map((r) => (
+                      <Attachment key={r.label} label={r.label} url={r.url} hint="picture" icon={<ImageIcon weight="fill" className="size-5" />} />
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">Shots: {shotsInRange(project, seg.start, seg.end).map((sh) => `${sh.shotId} ${shotLabel(sh.params)}`).join(", ")}</p>
                 </div>
+              ) : (
+                <p className="text-xs leading-relaxed text-muted-foreground">Frontyr films the animatic for each sequence, then sends it with its prompt and your pictures. Filming runs in real time, so keep this screen open. Titles are never sent.</p>
+              )}
+              {seg?.job?.status === "failed" || seg?.job?.status === "cancelled" ? <p className="rounded-xl bg-red-50 p-2 text-xs font-semibold text-red-600">Last attempt {seg.job.status}: {seg.job.error}. Credits were refunded.</p> : null}
+              {seg?.job?.status === "needs_review" ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">{seg.job.error} The {seg.job.credits} credits are held until it is checked.</p> : null}
+              {tooLong.length ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">{seg ? "This sequence is" : `${tooLong.length} of these are`} longer than {MAX_CLIP_SECONDS}s, the most a video model takes. Set the sequence length to 10s or 15s.</p> : null}
+              {credits.video && credits.balance !== null && cost > credits.balance ? <p className="text-center text-xs font-semibold text-amber-700">You have {credits.balance} credits. The sequences they cover are sent first, then it stops.</p> : null}
+              {!credits.video ? <p className="text-center text-[11px] text-muted-foreground">Generating needs a signed-in account, storage and a video model key on the server. Until then, copy the prompt or upload your own video.</p> : null}
+              {/* Always in reach, however long the panel is */}
+              <div className="sticky -bottom-4 -mx-4 bg-white px-4 pb-4 pt-2">
+                <Button variant="primary" size="lg" className="w-full" disabled={!!busy || !targets.length || !credits.video} onClick={() => generateAll(targets)}>
+                  {seg && pending(seg) ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />}
+                  {seg && pending(seg) ? "Generating…" : `Generate ${seconds}s · ${cost} credits`}
+                </Button>
               </div>
-              <div className="flex flex-wrap gap-1">
-                {shotsInRange(project, seg.start, seg.end).map((sh) => (
-                  <span key={sh.id} className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white" style={{ background: CAMERA_COLOR }}>
-                    {sh.shotId} {shotLabel(sh.params)}
-                  </span>
-                ))}
-              </div>
-              {seg.job?.status === "failed" || seg.job?.status === "cancelled" ? <p className="rounded-xl bg-red-50 p-2 text-xs font-semibold text-red-600">Last attempt {seg.job.status}: {seg.job.error}. Credits were refunded.</p> : null}
-              {seg.job?.status === "needs_review" ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">{seg.job.error} The {seg.job.credits} credits are held until it is checked.</p> : null}
-              {tooLong ? <p className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-700">Video models render up to {MAX_CLIP_SECONDS}s per clip. Set the sequence length to 10s or 15s to generate this one.</p> : null}
-              <Button variant="primary" size="lg" className="w-full" disabled={!!busy || pending(seg) || tooLong || !credits.video} onClick={() => generate(seg)}>
-                {busy === `gen:${seg.id}` || pending(seg) ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />}
-                {pending(seg) ? "Rendering…" : `Generate ${segSeconds}s · ${cost} credits`}
-              </Button>
-              {!credits.video ? <p className="text-center text-[11px] text-muted-foreground">Video needs Google sign-in plus Supabase and a MiniMax or Replicate key on the server. Until then, copy the prompt or replace with your own render.</p> : null}
             </div>
           ) : null}
           {panel === "library" ? (
             <div className="max-h-[42dvh] space-y-2 overflow-y-auto">
               {!library ? (
-                <p className="text-sm font-bold text-muted-foreground">Loading your renders…</p>
+                <p className="text-sm font-bold text-muted-foreground">Loading your videos…</p>
               ) : library.length === 0 ? (
-                <p className="text-sm font-bold text-muted-foreground">No renders yet. Select a sequence and tap Generate.</p>
+                <p className="text-sm font-bold text-muted-foreground">Nothing generated yet.</p>
               ) : (
                 library.map((j) => {
                   const i = segments.findIndex((x) => x.id === j.segmentId);
@@ -566,13 +668,13 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13px] font-extrabold">
-                          {i >= 0 ? `#${i + 1} ${project.timeline.beats.find((b) => b.id === target.beatId)?.title ?? ""}` : "Sequence no longer in the cut"}
+                          {i >= 0 ? `${i + 1}. ${project.timeline.beats.find((b) => b.id === target.beatId)?.title ?? ""}` : "Sequence no longer in the cut"}
                         </p>
                         <p className="truncate text-[11px] font-bold text-muted-foreground">
                           {VIDEO_OPTIONS[videoOption(j.model)].label} · {j.credits} cr · {new Date(j.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                         </p>
-                        <p className={cn("text-[11px] font-extrabold", j.status === "succeeded" ? "text-[#0d9488]" : busyJob ? "text-[#3ba7f5]" : "text-red-600")}>
-                          {busyJob ? `Rendering · ${elapsed(j.createdAt)}` : j.status === "succeeded" ? "Done" : `${j.status}${j.refunded ? " · refunded" : ""}${j.error ? ` · ${j.error}` : ""}`}
+                        <p className={cn("text-[11px] font-extrabold", j.status === "succeeded" || busyJob ? "text-brand-700" : "text-red-600")}>
+                          {busyJob ? `Generating · ${elapsed(j.createdAt)}` : j.status === "succeeded" ? "Done" : `${j.status}${j.refunded ? " · refunded" : ""}${j.error ? ` · ${j.error}` : ""}`}
                         </p>
                       </div>
                       {j.videoUrl && (seg ?? target) ? (
@@ -599,7 +701,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
             <div className="space-y-2">
               <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
                 {VIDEO_MODELS.map((m) => (
-                  <Chip key={m.id} active={model === m.id} color="#3ba7f5" onClick={() => update(project.id, (d) => void (d.render.model = m.id))}>
+                  <Chip key={m.id} active={model === m.id} onClick={() => update(project.id, (d) => void (d.render.model = m.id))}>
                     {m.label}
                   </Chip>
                 ))}
@@ -634,7 +736,7 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
           {panel === "style" ? (
             <div className="flex flex-wrap gap-1.5">
               {VIDEO_MODELS.map((m) => (
-                <Chip key={m.id} className="h-10" active={model === m.id} color="#3ba7f5" onClick={() => update(project.id, (d) => void (d.render.model = m.id))}>
+                <Chip key={m.id} className="h-10" active={model === m.id} onClick={() => update(project.id, (d) => void (d.render.model = m.id))}>
                   {m.label}
                 </Chip>
               ))}
@@ -648,19 +750,56 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
           ) : null}
           {panel === "text" && text ? (
             <div className="space-y-3">
-              <Textarea rows={2} className="min-h-0 text-base font-bold" value={text.text} onChange={(e) => patchText(text.id, (x) => void (x.text = e.target.value))} autoFocus />
-              <Segmented value={text.style} onChange={(v) => patchText(text.id, (x) => void (x.style = v))} options={[{ value: "title", label: "Title" }, { value: "caption", label: "Caption" }, { value: "label", label: "Label" }]} />
-              <Segmented value={text.position} onChange={(v) => patchText(text.id, (x) => void (x.position = v))} options={[{ value: "top", label: "Top" }, { value: "center", label: "Centre" }, { value: "bottom", label: "Bottom" }]} />
-              <div className="flex gap-2">
-                {TEXT_COLORS.map((c) => (
-                  <button key={c} onClick={() => patchText(text.id, (x) => void (x.color = c))} className={cn("size-9 rounded-full ring-2 ring-offset-2", text.color === c ? "ring-[#16210c]" : "ring-black/10")} style={{ background: c }} aria-label={c} />
+              <Textarea rows={2} aria-label="Text" className="min-h-0 text-base font-bold" value={text.content.text} onChange={(e) => patchTitle(text.id, (x) => ((x.content.text = e.target.value), (x.label = e.target.value)))} autoFocus />
+              <Segmented
+                value={text.content.style}
+                onChange={(v) => patchTitle(text.id, (x) => ((x.content.style = v), (x.pin.offset[0] = TEXT_STYLES[v].offset[0])))}
+                options={(["title", "caption", "label"] as const).map((v) => ({ value: v, label: TEXT_STYLES[v].label }))}
+              />
+              <Field label="Place">
+                <Segmented
+                  value={String(text.pin.offset[1])}
+                  onChange={(v) => patchTitle(text.id, (x) => void (x.pin.offset = [TEXT_STYLES[x.content.style].offset[0], Number(v)]))}
+                  options={[
+                    { value: "0.1", label: "Top" },
+                    { value: "0.5", label: "Middle" },
+                    { value: "0.88", label: "Bottom" },
+                  ]}
+                />
+              </Field>
+              <Field label="Comes in">
+                <Segmented
+                  value={text.enter}
+                  onChange={(v) => patchTitle(text.id, (x) => void (x.enter = v))}
+                  options={[
+                    { value: "none", label: "Cut" },
+                    { value: "fade", label: "Fade" },
+                    { value: "pop", label: "Pop" },
+                    { value: "draw-on", label: "Write on" },
+                  ]}
+                />
+              </Field>
+              <Field label="Goes out">
+                <Segmented
+                  value={text.exit}
+                  onChange={(v) => patchTitle(text.id, (x) => void (x.exit = v))}
+                  options={[
+                    { value: "none", label: "Cut" },
+                    { value: "fade", label: "Fade" },
+                  ]}
+                />
+              </Field>
+              <div className="flex gap-3 pt-1">
+                {Object.entries(TEXT_COLORS).map(([c, name]) => (
+                  <button key={c} onClick={() => patchTitle(text.id, (x) => void (x.content.color = c))} aria-pressed={text.content.color === c} className={cn("size-9 rounded-full ring-2 ring-offset-2", text.content.color === c ? "ring-[#16210c]" : "ring-black/10")} style={{ background: c }} aria-label={name} />
                 ))}
               </div>
+              <p className="text-xs text-muted-foreground">Drag the text on the picture to place it freely.</p>
             </div>
           ) : null}
           {panel === "volume" && track ? (
             <label className="flex items-center gap-3 text-sm font-extrabold">
-              <SpeakerHigh weight="fill" className="size-5 text-violet" />
+              <SpeakerHigh weight="fill" className="size-5 text-[#3d4735]" />
               <input type="range" min={0} max={1} step={0.05} value={track.volume} onChange={(e) => patchMusic(track.id, (x) => void (x.volume = Number(e.target.value)))} className="flex-1 accent-[var(--brand-500)]" />
               {Math.round(track.volume * 100)}%
             </label>
@@ -693,10 +832,19 @@ export function RenderEditor({ project, onClose }: { project: Project; onClose: 
   );
 }
 
-function Attachment({ label, url, ok, hint, icon }: { label: string; url?: string; ok: boolean; hint: string; icon: React.ReactNode }) {
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className={cn("w-24 shrink-0 overflow-hidden rounded-[16px] border-2", ok ? "border-teal" : "border-dashed border-border")}>
-      <div className="grid h-16 place-items-center bg-muted text-muted-foreground">
+    <div className="flex items-center gap-3" role="group" aria-label={label}>
+      <span className="w-16 shrink-0 text-xs font-bold text-muted-foreground">{label}</span>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+function Attachment({ label, url, hint, icon }: { label: string; url?: string; hint: string; icon: React.ReactNode }) {
+  return (
+    <div className="w-28 shrink-0 overflow-hidden rounded-[16px] bg-muted">
+      <div className="grid h-16 place-items-center text-muted-foreground">
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={url} alt="" className="size-full object-cover" />
@@ -704,8 +852,8 @@ function Attachment({ label, url, ok, hint, icon }: { label: string; url?: strin
           icon
         )}
       </div>
-      <p className="truncate px-1.5 pt-1 text-[10.5px] font-extrabold">{label}</p>
-      <p className="truncate px-1.5 pb-1 text-[9.5px] text-muted-foreground">{hint}</p>
+      <p className="truncate px-2 pt-1 text-[11px] font-bold">{label}</p>
+      <p className="px-2 pb-1.5 text-[10.5px] leading-tight text-muted-foreground">{hint}</p>
     </div>
   );
 }

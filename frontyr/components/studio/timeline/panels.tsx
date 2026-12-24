@@ -193,7 +193,7 @@ export function ActionPanel({ project, clip, patch, section }: { project: Projec
           <button onClick={() => (setDraw(!draw), !draw && (setPreviewMode("edit"), setPathView("top")))} className={cn("flex flex-col items-center gap-1 rounded-[18px] py-3 text-[11px] font-extrabold", draw ? "text-white" : "")} style={{ background: draw ? color : `${color}1f`, color: draw ? undefined : color }}>
             <HandTap weight="fill" className="size-6" /> {draw ? "Tap floor…" : "Draw"}
           </button>
-          <button onClick={suggest} disabled={busy} className="flex flex-col items-center gap-1 rounded-[18px] bg-violet/12 py-3 text-[11px] font-extrabold text-violet disabled:opacity-50">
+          <button onClick={suggest} disabled={busy} className="flex flex-col items-center gap-1 rounded-[18px] bg-muted py-3 text-[11px] font-extrabold text-foreground/80 disabled:opacity-50">
             <MagicWand weight="fill" className={cn("size-6", busy && "animate-spin")} /> AI path
           </button>
           <button onClick={() => patch((c) => void (c.path = []))} disabled={!clip.path.length} className="flex flex-col items-center gap-1 rounded-[18px] bg-red-50 py-3 text-[11px] font-extrabold text-red-500 disabled:opacity-40">

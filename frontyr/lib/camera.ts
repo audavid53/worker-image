@@ -66,7 +66,7 @@ const SIZE_RIG: Record<ShotSize, { frame: number; aim: number; lens: number }> =
 export const ANGLE_LABEL: Record<CameraAngle, string> = { front: "Front", side: "Side", back: "Back" };
 export const HEIGHT_LABEL: Record<CameraHeight, string> = { low: "Low", eye: "Eye", high: "High" };
 export const SIZE_LABEL: Record<ShotSize, string> = { wide: "Wide", medium: "Medium", close: "Close" };
-export const CAMERA_COLOR = "#ff7a59";
+export const CAMERA_COLOR = "#5f6f52";
 
 const DEG = Math.PI / 180;
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];

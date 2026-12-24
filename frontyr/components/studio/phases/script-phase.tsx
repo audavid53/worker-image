@@ -8,7 +8,7 @@ import { Input, Label, Textarea } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
-import { useProjects } from "@/lib/store";
+import { saveVersion, useProjects } from "@/lib/store";
 import type { Character, Project, ScriptBlock } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 
@@ -63,6 +63,7 @@ export function ScriptPhase({ project }: { project: Project }) {
         seconds: Math.max(15, Math.min(180, Math.round(duration) || 30)),
         notes: `${notes}\n\nCurrent beats for reference:\n${project.script.map((b) => `${b.title}: ${b.summary}`).join("\n")}`,
       });
+      await saveVersion(project.id, "Before the script rewrite");
       update(project.id, (d) => {
         Object.assign(d, r.data);
         d.timeline = { duration: 0, beats: [], tracks: [], clips: [] };
@@ -87,12 +88,12 @@ export function ScriptPhase({ project }: { project: Project }) {
           <CaretLeft weight="bold" className="size-5" />
         </button>
         <div className="min-w-0 flex-1 text-center">
-          <p className="truncate text-[15px] font-extrabold" style={{ color: beat?.color ?? "var(--brand-700)" }}>
+          <p className="truncate text-[15px] font-extrabold">
             {beat ? beat.title : "Story setup"}
           </p>
           <div className="mt-1 flex justify-center gap-1">
             {Array.from({ length: pages }, (_, i) => (
-              <button key={i} onClick={() => goTo(i)} aria-label={i === 0 ? "Story setup" : project.script[i - 1].title} className={cn("h-1.5 rounded-full transition-all", i === page ? "w-6" : "w-1.5 bg-black/15")} style={i === page ? { background: beat?.color ?? "var(--brand-500)" } : undefined} />
+              <button key={i} onClick={() => goTo(i)} aria-label={i === 0 ? "Story setup" : project.script[i - 1].title} className={cn("h-1.5 rounded-full transition-all", i === page ? "w-6 bg-brand-500" : "w-1.5 bg-black/15")} />
             ))}
           </div>
         </div>
@@ -128,7 +129,7 @@ export function ScriptPhase({ project }: { project: Project }) {
             </section>
 
             <section className="mt-3 rounded-[26px] bg-white p-4 shadow-sm">
-              <p className="mb-2 text-[12px] font-extrabold uppercase tracking-wider text-pink">Characters</p>
+              <p className="mb-2 text-[12px] font-extrabold uppercase tracking-wider text-brand-700">Characters</p>
               <p className="text-[14px] leading-relaxed text-foreground/80">{project.story.charactersOverview}</p>
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {project.characters.map((c) => (
@@ -140,11 +141,11 @@ export function ScriptPhase({ project }: { project: Project }) {
             </section>
 
             <section className="mt-3 rounded-[26px] bg-white p-4 shadow-sm">
-              <p className="mb-2 text-[12px] font-extrabold uppercase tracking-wider text-amber-600">Environments</p>
+              <p className="mb-2 text-[12px] font-extrabold uppercase tracking-wider text-brand-700">Environments</p>
               <p className="text-[14px] leading-relaxed text-foreground/80">{project.story.environmentsOverview}</p>
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {project.environments.map((e) => (
-                  <span key={e.id} className="inline-flex items-center gap-1 rounded-full bg-amber/15 px-3 py-1 text-xs font-extrabold text-amber-700">
+                  <span key={e.id} className="inline-flex items-center gap-1 rounded-full bg-brand-100 px-3 py-1 text-xs font-extrabold text-brand-800">
                     <MapPin weight="fill" className="size-3.5" />
                     {e.name}
                   </span>
@@ -157,8 +158,8 @@ export function ScriptPhase({ project }: { project: Project }) {
               {project.script.map((b, i) => (
                 <li key={b.id}>
                   <button onClick={() => goTo(i + 1)} className="flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
-                    <span className="grid size-12 shrink-0 place-items-center rounded-2xl text-lg font-extrabold text-white" style={{ background: b.color }}>
-                      {String(i + 1).padStart(2, "0")}
+                    <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-brand-100 text-lg font-extrabold text-brand-800">
+                      {i + 1}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[11px] font-semibold text-muted-foreground">{b.sequence}</span>
@@ -176,13 +177,12 @@ export function ScriptPhase({ project }: { project: Project }) {
           </>
         ) : beat ? (
           <>
-            <section className="relative overflow-hidden rounded-[26px] p-4 text-white shadow-card" style={{ background: `linear-gradient(140deg, ${beat.color}, ${beat.color}bb)` }}>
-              <span className="absolute -right-6 -top-6 size-24 rounded-full bg-white/15" />
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/80">
+            <section className="relative overflow-hidden rounded-[26px] bg-brand-gradient p-4 text-white shadow-card">
+              <p className="text-xs font-bold">
                 {/^\d/.test(beat.sequence) ? beat.sequence : `${String(page).padStart(2, "0")} · ${beat.sequence}`}
               </p>
               <p className="text-2xl font-extrabold tracking-tight">{beat.title}</p>
-              <p className="mt-1 text-[13.5px] leading-snug text-white/90">{outlineRow?.summary ?? beat.summary}</p>
+              <p className="mt-1 text-[13.5px] font-medium leading-snug">{outlineRow?.summary ?? beat.summary}</p>
             </section>
 
             {beat.scenes.map((scene) => (
@@ -200,10 +200,10 @@ export function ScriptPhase({ project }: { project: Project }) {
                     ))}
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "action" })} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 text-sm font-extrabold text-slate-700 active:scale-95">
+                  <button onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "action" })} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-muted text-sm font-extrabold text-foreground/80 active:scale-95">
                     <FilmSlate weight="fill" className="size-4" /> Action
                   </button>
-                  <button onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "dialogue" })} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-sky/15 text-sm font-extrabold text-sky active:scale-95">
+                  <button onClick={() => setEditing({ beatId: beat.id, sceneId: scene.id, blockId: null, kind: "dialogue" })} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-muted text-sm font-extrabold text-foreground/80 active:scale-95">
                     <ChatTeardropText weight="fill" className="size-4" /> Line
                   </button>
                 </div>
@@ -261,7 +261,7 @@ function BlockView({ block, chars, onEdit }: { block: ScriptBlock; chars: Map<st
         <span className="block text-[13px] font-extrabold uppercase tracking-wide" style={{ color }}>
           {speakers.map((s) => s.name).join(" & ") || "Unknown"}
         </span>
-        {block.delivery ? <span className="block text-[13px] italic text-amber-700">({block.delivery})</span> : null}
+        {block.delivery ? <span className="block text-[13px] italic text-muted-foreground">({block.delivery})</span> : null}
         <p className="mt-0.5 flex gap-1.5 text-[16px] font-semibold leading-snug text-foreground">
           <ChatTeardropText weight="duotone" className="mt-[3px] size-4 shrink-0 opacity-60" style={{ color }} />
           <span>{block.text}</span>

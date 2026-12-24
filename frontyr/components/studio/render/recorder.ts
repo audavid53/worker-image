@@ -1,9 +1,10 @@
 "use client";
 // In-browser recorder: plays the preview in real time and records what's on screen (generated
-// video or 3D previz), the text overlays, and the music/video audio, into a video file.
+// video or 3D previz), the 2D layer, and the music/video audio, into a video file.
 // Used for "capture previz" (motion reference for the video model) and for the final export.
 import { useEditor } from "@/lib/editor-store";
-import type { TextOverlay } from "@/lib/types";
+import { drawOverlays } from "@/lib/overlay";
+import type { OverlayClip } from "@/lib/types";
 
 let ctx: AudioContext | null = null;
 let bus: GainNode | null = null;
@@ -30,33 +31,10 @@ export function pickMime(): string {
   return options.find((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) ?? "video/webm";
 }
 
-function drawTexts(g: CanvasRenderingContext2D, texts: TextOverlay[], t: number, W: number, H: number) {
-  for (const x of texts) {
-    if (t < x.start || t >= x.end) continue;
-    const y = x.position === "top" ? H * 0.1 : x.position === "center" ? H * 0.5 : H * 0.88;
-    g.textAlign = x.style === "label" ? "left" : "center";
-    g.textBaseline = "middle";
-    const size = x.style === "title" ? W * 0.075 : x.style === "caption" ? W * 0.042 : W * 0.032;
-    g.font = `800 ${size}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    const tx = x.style === "label" ? W * 0.06 : W / 2;
-    if (x.style !== "title") {
-      const m = g.measureText(x.text);
-      const pw = m.width + size;
-      g.fillStyle = x.style === "label" ? x.color : "rgba(0,0,0,0.6)";
-      const bx = x.style === "label" ? tx - size / 2 : tx - pw / 2;
-      g.beginPath();
-      g.roundRect(bx, y - size * 0.85, pw, size * 1.7, size * 0.5);
-      g.fill();
-      g.fillStyle = x.style === "label" ? "#ffffff" : x.color;
-    } else {
-      g.shadowColor = "rgba(0,0,0,0.45)";
-      g.shadowBlur = size * 0.3;
-      g.fillStyle = x.color;
-    }
-    g.fillText(x.text, tx, y);
-    g.shadowBlur = 0;
-  }
-}
+/** The app's own typeface, as the page loaded it (next/font gives it a generated name). */
+export const overlayFont = () => getComputedStyle(document.body).fontFamily || "system-ui, sans-serif";
+/** Canvas text does not wait for web fonts, so load the weight titles use before drawing. */
+export const loadOverlayFont = () => document.fonts.load(`800 24px ${overlayFont()}`).then(() => {}, () => {});
 
 function drawCover(g: CanvasRenderingContext2D, src: CanvasImageSource, sw: number, sh: number, W: number, H: number) {
   if (!sw || !sh) return;
@@ -72,7 +50,8 @@ export interface RecordOptions {
   to: number;
   width: number;
   aspect: number;
-  texts?: TextOverlay[];
+  /** The 2D layer, drawn over the picture. Leave it out when capturing the block-out for a video model. */
+  overlays?: OverlayClip[];
   audio?: boolean;
   forcePreviz?: boolean;
   onProgress?: (p: number) => void;
@@ -86,6 +65,8 @@ export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; fir
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext("2d")!;
+  await loadOverlayFont();
+  const font = overlayFont();
   const ed = useEditor.getState();
   ed.setPlaying(false);
   if (o.forcePreviz) ed.setPrevizRender(true);
@@ -116,10 +97,10 @@ export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; fir
       g.fillStyle = "#000";
       g.fillRect(0, 0, W, H);
       const video = o.forcePreviz ? null : (o.container.querySelector('video[data-active="true"]') as HTMLVideoElement | null);
-      const gl = o.container.querySelector("canvas") as HTMLCanvasElement | null;
+      const gl = o.container.querySelector("canvas:not([data-overlay])") as HTMLCanvasElement | null;
       if (video && video.readyState >= 2) drawCover(g, video, video.videoWidth, video.videoHeight, W, H);
       else if (gl) drawCover(g, gl, gl.width, gl.height, W, H);
-      if (o.texts) drawTexts(g, o.texts, t, W, H);
+      if (o.overlays) drawOverlays(g, o.overlays, t, W, H, font);
       if (!firstFrame) firstFrame = canvas.toDataURL("image/jpeg", 0.85);
       o.onProgress?.(Math.min(1, (t - o.from) / Math.max(0.01, o.to - o.from)));
       const stopped = !useEditor.getState().playing;

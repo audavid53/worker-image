@@ -20,11 +20,10 @@ export const ASPECTS = [
 export type Aspect = (typeof ASPECTS)[number]["id"];
 
 export const PHASES = [
-  { id: "script", label: "Script", short: "Script" },
-  { id: "cast", label: "Style & Cast", short: "Cast" },
-  { id: "environment", label: "Sets", short: "Sets" },
-  { id: "timeline", label: "Timeline", short: "Direct" },
-  { id: "render", label: "Render", short: "Render" },
+  { id: "story", label: "Story", blurb: "What happens" },
+  { id: "world", label: "World", blurb: "Who, where, what style" },
+  { id: "direct", label: "Direct", blurb: "Preview every beat" },
+  { id: "video", label: "Video", blurb: "Generate, add titles, export" },
 ] as const;
 export type PhaseId = (typeof PHASES)[number]["id"];
 
@@ -453,18 +452,32 @@ export interface RenderSegment {
   previzUrl?: string;
   /** First frame of the previz (image-to-video start frame). */
   frameUrl?: string;
+  /** Fingerprint of the animatic the previz was captured from (previzKey in lib/render); a mismatch means capture again. */
+  previzKey?: string;
   job?: VideoJob;
   note?: string;
 }
 
-export interface TextOverlay {
-  id: string;
-  start: number;
-  end: number;
+/* 2D layer ------------------------------------------------------------ */
+// Drawn by the app over the generated video (lib/overlay.ts), so spelling and numbers stay exact.
+// Never part of the captured block-out: a video model must not copy it.
+
+export interface TextItem {
+  type: "text";
   text: string;
-  position: "top" | "center" | "bottom";
   style: "title" | "caption" | "label";
   color: string;
+}
+
+export interface OverlayClip extends ClipBase {
+  kind: "overlay";
+  /** "sketch" is a storyboard guide and is never exported; "final" is rendered over the video. */
+  role: "sketch" | "final";
+  content: TextItem;
+  /** Where it sits: fractions of the frame, [0, 0] = top left. Titles and captions centre on it; labels start at it. */
+  pin: { to: "screen"; offset: [number, number] };
+  enter: "none" | "fade" | "draw-on" | "pop";
+  exit: "none" | "fade";
 }
 
 export interface MusicClip {
@@ -483,7 +496,6 @@ export interface RenderSettings {
   /** "reference": the block-out video guides the motion; "frame": start from its first frame (half the credits). */
   videoMode?: "reference" | "frame";
   segments: RenderSegment[];
-  texts?: TextOverlay[];
   music?: MusicClip[];
 }
 
@@ -491,7 +503,7 @@ export interface RenderSettings {
 
 export interface Project {
   id: string;
-  version: 1;
+  version: 2;
   title: string;
   type: VideoType;
   aspect: Aspect;
@@ -508,6 +520,10 @@ export interface Project {
   environments: Environment[];
   timeline: Timeline;
   render: RenderSettings;
+  /** The 2D layer, on top of the video. */
+  overlays: OverlayClip[];
+  /** Hides the 2D layer in the player and leaves it out of the export. */
+  overlaysHidden?: boolean;
   /** How characters are drawn: colour-coded blocks (default) or their rigged / generated models. */
   bodies?: "blocks" | "rigged";
   /** Built-in samples only: replaced when the app ships a newer version. */
@@ -517,7 +533,8 @@ export interface Project {
 /** Light structural validation for data crossing the network (server-side sync). */
 export const ProjectEnvelope = z.object({
   id: z.string().min(1).max(64),
-  version: z.literal(1),
+  // A tab opened before an update may still save version 1; it is upgraded when it is next read.
+  version: z.union([z.literal(1), z.literal(2)]),
   title: z.string().max(200),
   type: z.string().max(32),
   aspect: z.string().max(16),

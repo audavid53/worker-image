@@ -1,5 +1,5 @@
 "use client";
-// Whole-film lane timeline for the render editor (video segments, text overlays, music).
+// Whole-film lane timeline for the Video stage (titles, video sequences, music).
 // Same interaction model as the Direct timeline: centre playhead, scroll to scrub, tap to select,
 // drag/trim the selected item when it is editable.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +12,6 @@ export interface Lane {
   id: string;
   label: string;
   icon: Icon;
-  color: string;
   height?: number;
   onAdd?: () => void;
 }
@@ -30,7 +29,7 @@ export interface LaneItem {
   striped?: boolean;
 }
 
-const LABEL_W = 84;
+const LABEL_W = 102;
 
 export function Lanes({ lanes, items, duration, selectedId, onSelect, onMove }: { lanes: Lane[]; items: LaneItem[]; duration: number; selectedId: string | null; onSelect: (id: string | null) => void; onMove: (id: string, start: number, end: number) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -100,12 +99,12 @@ export function Lanes({ lanes, items, duration, selectedId, onSelect, onMove }: 
           {lanes.map((lane) => (
             <div key={lane.id} className="relative" style={{ height: lane.height ?? 46 }}>
               <div className="sticky left-0 z-10 flex h-full items-center gap-1 bg-background/95 pl-2 pr-1 backdrop-blur" style={{ width: LABEL_W }}>
-                <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-extrabold" style={{ color: lane.color }}>
-                  <lane.icon weight="fill" className="size-4 shrink-0" />
+                <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-bold">
+                  <lane.icon weight="fill" className="size-4 shrink-0 text-[#3d4735]" />
                   <span className="truncate">{lane.label}</span>
                 </span>
                 {lane.onAdd ? (
-                  <button onClick={lane.onAdd} aria-label={`Add ${lane.label}`} className="grid size-7 shrink-0 place-items-center rounded-full text-white shadow-sm active:scale-90" style={{ background: lane.color }}>
+                  <button onClick={lane.onAdd} aria-label={`Add ${lane.label}`} className="grid size-7 shrink-0 place-items-center rounded-full bg-white text-foreground/75 shadow-sm active:scale-90">
                     <Plus weight="bold" className="size-3.5" />
                   </button>
                 ) : null}
@@ -158,11 +157,12 @@ function Item({ item, x0, pps, selected, onSelect, onMove }: { item: LaneItem; x
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
-      className={cn("absolute bottom-1.5 top-1.5 flex items-center gap-1.5 overflow-hidden rounded-[14px] px-2 text-[11px] font-bold text-white shadow-sm", selected ? "z-10 ring-[3px] ring-[#16210c]" : "")}
+      className={cn("absolute bottom-1.5 top-1.5 flex items-center gap-1.5 overflow-hidden rounded-[14px] px-2 text-[11px] font-bold text-foreground", selected ? "z-10 ring-[3px] ring-[#16210c]" : "")}
       style={{
         left: x0 + s * pps + 1,
         width: Math.max(8, (e - s) * pps - 2),
-        background: item.striped ? `repeating-linear-gradient(135deg, ${item.color}, ${item.color} 8px, ${item.color}cc 8px, ${item.color}cc 16px)` : item.color,
+        background: item.striped ? "repeating-linear-gradient(135deg, #eceff0 0 8px, #e2e7dc 8px 16px)" : `color-mix(in srgb, ${item.color} 16%, white)`,
+        borderLeft: `4px solid ${item.color}`,
         touchAction: selected && item.editable ? "none" : "auto",
       }}
     >

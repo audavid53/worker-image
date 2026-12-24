@@ -786,7 +786,7 @@ export function labShortProject(): Project {
   const now = new Date().toISOString();
   return {
     id: "sample-lab-short",
-    version: 1,
+    version: 2,
     sampleVersion: LAB_SAMPLE_VERSION,
     title: "Lab Short",
     type: "skit",
@@ -794,8 +794,8 @@ export function labShortProject(): Project {
     idea: "A manager tries to get two distracted scientists back to work in a lab that doubles as their playground.",
     createdAt: now,
     updatedAt: now,
-    phase: "timeline",
-    approved: { script: true, cast: true, environment: true },
+    phase: "direct",
+    approved: { story: true, world: true },
     story: {
       logline: "A relentlessly cheerful manager confiscates every distraction from two scientists, until their robot colleague turns out to be the worst offender.",
       premise:
@@ -824,8 +824,22 @@ export function labShortProject(): Project {
       model: "minimax",
       genModel: "h3-lite-480",
       segments: [],
-      texts: [{ id: "card", start: F(1903), end: 64, text: "PART 3\nNEXT WEEK", position: "center", style: "title", color: "#7ab82b" }],
     },
+    overlays: [
+      {
+        id: "card",
+        trackId: "t-2d",
+        kind: "overlay",
+        role: "final",
+        start: F(1903),
+        end: 64,
+        label: "PART 3 NEXT WEEK",
+        content: { type: "text", text: "PART 3\nNEXT WEEK", style: "title", color: "#7ab82b" },
+        pin: { to: "screen", offset: [0.5, 0.5] },
+        enter: "none",
+        exit: "none",
+      },
+    ],
   };
 }
 
@@ -977,14 +991,14 @@ export function offlineDraft(idea: string, type: VideoType, aspect: Aspect): Pro
   const now = new Date().toISOString();
   return {
     id: uid("p"),
-    version: 1,
+    version: 2,
     title,
     type,
     aspect,
     idea,
     createdAt: now,
     updatedAt: now,
-    phase: "script",
+    phase: "story",
     approved: {},
     story: {
       logline: `${title}: a maker and her literal-minded robot chase down an invention that refuses to sit still.`,
@@ -1008,5 +1022,6 @@ export function offlineDraft(idea: string, type: VideoType, aspect: Aspect): Pro
     environments,
     timeline: { duration: 0, beats: [], tracks: [], clips: [] },
     render: { chunk: 10, model: "generic", segments: [] },
+    overlays: [],
   };
 }

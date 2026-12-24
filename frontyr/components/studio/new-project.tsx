@@ -1,14 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Loader2, Sparkles, Wand2 } from "lucide-react";
+import { ArrowLeft, Loader2, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Chip, Segmented } from "@/components/ui/chip";
-import { Label, Textarea } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/chip";
+import { Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { useProjects } from "@/lib/store";
+import { clearIdea, readIdea } from "@/lib/idea-draft";
 import { ASPECTS, VIDEO_TYPES, type Aspect, type Project, type VideoType } from "@/lib/types";
 import { uid } from "@/lib/utils";
 
@@ -21,6 +22,9 @@ const IDEAS = [
 
 type ScriptResponse = { offline: boolean; data: Pick<Project, "title" | "story" | "outline" | "script" | "characters" | "environments"> & { style?: Project["style"] } };
 
+const noStore = () => () => {};
+const TYPES = VIDEO_TYPES.filter((t) => t.available);
+
 export function NewProject() {
   const params = useSearchParams();
   const router = useRouter();
@@ -28,7 +32,10 @@ export function NewProject() {
   const [type, setType] = useState<VideoType>((params.get("type") as VideoType) === "skit" ? "skit" : "story");
   const [aspect, setAspect] = useState<Aspect>((ASPECTS.find((a) => a.id === params.get("aspect"))?.id ?? "9:16") as Aspect);
   const [seconds, setSeconds] = useState(30);
-  const [idea, setIdea] = useState("");
+  // The idea typed on the home page, until it is edited here.
+  const carried = useSyncExternalStore(noStore, readIdea, () => "");
+  const [typed, setIdea] = useState<string | null>(null);
+  const idea = typed ?? carried;
   const [busy, setBusy] = useState(false);
 
   const create = async () => {
@@ -39,14 +46,14 @@ export function NewProject() {
       const now = new Date().toISOString();
       const project: Project = {
         id: uid("p"),
-        version: 1,
+        version: 2,
         title: r.data.title,
         type,
         aspect,
         idea,
         createdAt: now,
         updatedAt: now,
-        phase: "script",
+        phase: "story",
         approved: {},
         story: r.data.story,
         outline: r.data.outline,
@@ -56,8 +63,10 @@ export function NewProject() {
         environments: r.data.environments,
         timeline: { duration: 0, beats: [], tracks: [], clips: [] },
         render: { chunk: 10, model: "generic", segments: [] },
+        overlays: [],
       };
       put(project);
+      clearIdea();
       if (r.offline) toast("Offline draft created — add an OpenAI key for real scripts.");
       router.push(`/studio/${project.id}`);
     } catch (e) {
@@ -68,48 +77,63 @@ export function NewProject() {
 
   return (
     <div className="mx-auto min-h-dvh max-w-[520px] px-5 pb-36 pt-[max(env(safe-area-inset-top),16px)]">
-      <header className="flex items-center gap-2">
-        <Button size="icon" variant="ghost" onClick={() => router.back()} aria-label="Back">
-          <ArrowLeft />
-        </Button>
-        <span className="text-sm font-bold text-muted-foreground">New project</span>
-      </header>
+      <Button size="icon" variant="ghost" onClick={() => router.back()} aria-label="Back" className="-ml-2">
+        <ArrowLeft />
+      </Button>
 
-      <h1 className="mt-3 text-[28px] font-extrabold leading-tight tracking-tight">What&apos;s the idea?</h1>
-      <p className="text-sm text-muted-foreground">A sentence or a page — we&apos;ll break it into a visual script you can direct.</p>
-
-      <div className="mt-5 space-y-5">
-        <div>
-          <Textarea value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={4000} rows={6} placeholder="e.g. A manager tries to get two distracted scientists back to work in a lab that doubles as their playground…" className="text-[15px]" autoFocus />
-          <div className="no-scrollbar -mx-5 mt-2 flex gap-2 overflow-x-auto px-5">
+      <h1 className="mt-2 text-[30px] font-extrabold leading-tight tracking-tight">What&apos;s the idea?</h1>
+      <Textarea
+        aria-label="Your idea"
+        value={idea}
+        onChange={(e) => setIdea(e.target.value)}
+        maxLength={4000}
+        rows={6}
+        placeholder="A sentence or two is enough. For example: a courier leaps between rooftops and is pulled through a portal."
+        className="mt-4 rounded-[22px] text-base"
+        autoFocus
+      />
+      {idea.trim() ? null : (
+        <div className="mt-3">
+          <p className="text-sm font-semibold text-muted-foreground">Or start from one of these</p>
+          <ul className="mt-1 divide-y divide-border">
             {IDEAS.map((i) => (
-              <Chip key={i} onClick={() => setIdea(i)} className="max-w-[240px] truncate">
-                <Sparkles /> <span className="truncate">{i}</span>
-              </Chip>
+              <li key={i}>
+                <button onClick={() => setIdea(i)} className="w-full py-3 text-left text-sm font-medium leading-snug active:text-brand-700">
+                  {i}
+                </button>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
+      )}
 
-        <div>
-          <Label>Type</Label>
-          <Segmented value={type} onChange={setType} options={VIDEO_TYPES.map((t) => ({ value: t.id, label: t.available ? t.label : `${t.label.split(" ")[0]} · soon`, disabled: !t.available }))} />
-        </div>
-        <div>
-          <Label>Aspect ratio</Label>
+      <div className="mt-6 space-y-3">
+        <Row label="Type">
+          <Segmented value={type} onChange={setType} options={TYPES.map((t) => ({ value: t.id as VideoType, label: t.label }))} />
+        </Row>
+        <Row label="Shape">
           <Segmented value={aspect} onChange={setAspect} options={ASPECTS.map((a) => ({ value: a.id, label: a.label }))} />
-        </div>
-        <div>
-          <Label>Length</Label>
+        </Row>
+        <Row label="Length">
           <Segmented value={String(seconds)} onChange={(v) => setSeconds(Number(v))} options={["15", "30", "60", "90"].map((s) => ({ value: s, label: `${s}s` }))} />
-        </div>
+        </Row>
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] bg-gradient-to-t from-background via-background to-transparent px-5 pb-[max(env(safe-area-inset-bottom),18px)] pt-6">
         <Button variant="primary" size="lg" className="w-full" onClick={create} disabled={busy}>
           {busy ? <Loader2 className="animate-spin" /> : <Wand2 />}
-          {busy ? "Writing your visual script…" : "Write the script"}
+          {busy ? "Writing the script…" : "Write the script"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-3" role="group" aria-label={label}>
+      <span className="w-14 shrink-0 text-sm font-bold">{label}</span>
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }

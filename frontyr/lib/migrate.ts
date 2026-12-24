@@ -1,7 +1,7 @@
-// Bring a stored project up to the current model: the keyed camera (lib/camera.ts) and the
-// short motion and pose lists (lib/motions.ts). Runs on every project read from the device or the
+// Bring a stored project up to the current model: four stages and the 2D layer (version 2), the keyed
+// camera (lib/camera.ts) and the short motion and pose lists (lib/motions.ts). Runs on every project read from the device or the
 // cloud; a project already in the current shape passes through unchanged.
-import { ACTION_MOTIONS, POSES, type ActionMotion, type CameraAngle, type CameraHeight, type CameraKey, type CameraParams, type Pose, type Project, type ShotSize } from "./types";
+import { ACTION_MOTIONS, POSES, type ActionMotion, type CameraAngle, type CameraHeight, type CameraKey, type CameraParams, type OverlayClip, type PhaseId, type Pose, type Project, type ShotSize } from "./types";
 
 const MOTION_MAP: Record<string, ActionMotion> = {
   plant: "run",
@@ -83,7 +83,59 @@ export function migrateCamera(old: OldParams): CameraParams {
   return { keys, ...(m === "handheld" ? { handheld: true } : {}) };
 }
 
+/* ── Version 1: five stages, and text overlays inside the render settings ── */
+
+const STAGE_MAP: Record<string, PhaseId> = { script: "story", cast: "world", environment: "world", timeline: "direct", render: "video" };
+
+interface OldText {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+  position: "top" | "center" | "bottom";
+  style: "title" | "caption" | "label";
+  color: string;
+}
+interface V1 {
+  version?: number;
+  phase?: string;
+  approved?: Record<string, boolean | undefined>;
+  overlays?: OverlayClip[];
+  render?: { texts?: OldText[] };
+}
+
+const OLD_Y = { top: 0.1, center: 0.5, bottom: 0.88 } as const;
+
+export function migrateText(x: OldText): OverlayClip {
+  return {
+    id: x.id,
+    trackId: "t-2d",
+    kind: "overlay",
+    role: "final",
+    start: x.start,
+    end: x.end,
+    label: x.text,
+    content: { type: "text", text: x.text, style: x.style, color: x.color },
+    pin: { to: "screen", offset: [x.style === "label" ? 0.06 : 0.5, OLD_Y[x.position] ?? 0.5] },
+    enter: "none",
+    exit: "none",
+  };
+}
+
+function toVersion2(p: Project) {
+  const old = p as unknown as V1;
+  if ((old.version ?? 1) >= 2) return;
+  const a = old.approved ?? {};
+  old.phase = STAGE_MAP[old.phase ?? ""] ?? "story";
+  // World is approved only when both of the stages it replaces were.
+  old.approved = Object.fromEntries(Object.entries({ story: a.script, world: a.cast && a.environment, direct: a.timeline, video: a.render }).filter(([, v]) => v));
+  old.overlays = [...(old.overlays ?? []), ...(old.render?.texts ?? []).map(migrateText)];
+  if (old.render) delete old.render.texts;
+  old.version = 2;
+}
+
 export function migrateProject(p: Project): Project {
+  toVersion2(p);
   for (const c of p.timeline?.clips ?? []) {
     if (c.kind === "shot" && !Array.isArray((c.params as Partial<CameraParams>)?.keys)) c.params = migrateCamera(c.params as unknown as OldParams);
     if (c.kind === "action") {

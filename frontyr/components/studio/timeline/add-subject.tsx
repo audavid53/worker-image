@@ -119,7 +119,7 @@ export function AddSubject({ project, kind, onAdded }: { project: Project; kind:
                     return c.id;
                   })
                 }
-                className="flex items-center gap-2 rounded-[18px] bg-violet/12 p-3 text-left text-sm font-extrabold text-violet active:scale-95"
+                className="flex items-center gap-2 rounded-[18px] bg-muted p-3 text-left text-sm font-extrabold text-foreground/80 active:scale-95"
               >
                 <PersonSimple weight="fill" className="size-6" />
                 <span>
@@ -207,7 +207,7 @@ export function usePendingModels(project: Project) {
             const m = target.model;
             if (r.job.status === "succeeded" && r.job.url) target.model = m.rigging ? { url: r.job.url, source: "tripo", rigged: true, jobId: m.jobId } : { url: r.job.url, source: "tripo", jobId: m.taskId };
             else target.model = m.rigging ? { ...m, taskId: undefined, rigging: false } : undefined;
-          });
+          }, { track: false });
           if (r.job.status === "succeeded") toast("A Tripo model is ready.", "success");
           else toast(`Tripo failed: ${r.job.error ?? "no model"}. Credits refunded.`, "error");
         } catch {

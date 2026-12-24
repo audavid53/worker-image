@@ -9,7 +9,7 @@ import { Input, Label, Textarea } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
-import { useProjects } from "@/lib/store";
+import { saveVersion, useProjects } from "@/lib/store";
 import { ACTION_MOTIONS, BLOCKOUT_KINDS, RIG_BODIES, type ActionMotion, type Character, type Project } from "@/lib/types";
 import { rigFor } from "@/lib/rig";
 import { useCredits } from "@/lib/use-credits";
@@ -67,6 +67,7 @@ export function CastPhase({ project }: { project: Project }) {
         scriptText: scriptText(project),
       });
       const data = r.data ?? offlineCast(project);
+      await saveVersion(project.id, "Before designing the style and cast");
       update(project.id, (d) => {
         d.style = { ...data.style, imageUrl: d.style.imageUrl, refUrl: d.style.refUrl };
         d.characters = data.characters.map((c) => ({ ...c, imageUrl: d.characters.find((x) => x.id === c.id)?.imageUrl, refUrl: d.characters.find((x) => x.id === c.id)?.refUrl }));
@@ -117,7 +118,7 @@ export function CastPhase({ project }: { project: Project }) {
       </button>
 
       {/* Cast carousel */}
-      <p className="mb-2 mt-5 px-1 text-[12px] font-extrabold uppercase tracking-wider text-pink">Cast · {project.characters.length}</p>
+      <p className="mb-2 mt-5 px-1 text-[12px] font-extrabold uppercase tracking-wider text-brand-700">Cast · {project.characters.length}</p>
       <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2">
         {project.characters.map((c) => (
           <CastCard key={c.id} c={c} onOpen={() => setOpen(c.id)} />
@@ -161,11 +162,11 @@ function CastCard({ c, onOpen }: { c: Character; onOpen: () => void }) {
         <p className="mt-1.5 line-clamp-2 text-[13px] leading-snug text-muted-foreground">{c.description}</p>
         {c.want ? (
           <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11.5px]">
-            <span className="rounded-2xl bg-coral/12 p-2 text-coral">
+            <span className="rounded-2xl bg-muted p-2 text-muted-foreground">
               <b className="block text-[10px] uppercase tracking-wide">Want</b>
               <span className="line-clamp-2 text-foreground/80">{c.want}</span>
             </span>
-            <span className="rounded-2xl bg-sky/12 p-2 text-sky">
+            <span className="rounded-2xl bg-muted p-2 text-muted-foreground">
               <b className="block text-[10px] uppercase tracking-wide">Need</b>
               <span className="line-clamp-2 text-foreground/80">{c.need}</span>
             </span>

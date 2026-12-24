@@ -4,7 +4,7 @@
 // dragging empty lane space with the mouse. Zoom with the − / + buttons, a pinch or ctrl + wheel.
 // Tap a clip to select it; tap empty lane space to deselect. The camera lane holds every shot; a shot's camera keys show as ticks.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Cube, MagnifyingGlassMinus, MagnifyingGlassPlus, MapPin, Microphone, MusicNotes, Plus, SpeakerHigh, User, VideoCamera } from "@phosphor-icons/react";
+import { Cube, MagnifyingGlassMinus, MagnifyingGlassPlus, MapPin, Microphone, MusicNotes, Plus, SpeakerHigh, VideoCamera } from "@phosphor-icons/react";
 import { useEditor } from "@/lib/editor-store";
 import { CAMERA_COLOR, shotLabel } from "@/lib/camera";
 import type { Clip, Project, Track } from "@/lib/types";
@@ -14,8 +14,7 @@ const LANE_H = 46;
 const LABEL_W = 118;
 
 function TrackIcon({ t }: { t: Track }) {
-  const cls = "size-4 shrink-0";
-  if (t.group === "character") return <User weight="fill" className={cls} />;
+  const cls = "size-4 shrink-0 text-[#3d4735]";
   if (t.group === "object") return <Cube weight="fill" className={cls} />;
   if (t.group === "camera") return <VideoCamera weight="fill" className={cls} />;
   if (t.group === "scene") return <MapPin weight="fill" className={cls} />;
@@ -218,8 +217,8 @@ export function Tracks({
           {tracks.map((track) => (
             <div key={track.id} className="relative" style={{ height: LANE_H }}>
               <div className="sticky left-0 z-10 flex h-full items-center gap-1 bg-background/95 pl-2 pr-1 backdrop-blur" style={{ width: LABEL_W }} onClick={(e) => e.stopPropagation()}>
-                <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-extrabold" style={{ color: track.color }}>
-                  <TrackIcon t={track} />
+                <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-bold">
+                  {track.group === "character" ? <span className="size-2.5 shrink-0 rounded-full" style={{ background: track.color }} /> : <TrackIcon t={track} />}
                   <span className="truncate">{track.label.replace(" · voice", "")}</span>
                 </span>
                 {onAdd && track.group !== "scene" ? (
@@ -229,8 +228,7 @@ export function Tracks({
                       onAdd(track);
                     }}
                     aria-label={`Add to ${track.label}`}
-                    className="grid size-6 shrink-0 place-items-center rounded-full text-white shadow-sm active:scale-90"
-                    style={{ background: track.color }}
+                    className="grid size-7 shrink-0 place-items-center rounded-full bg-white text-foreground/75 shadow-sm active:scale-90"
                   >
                     <Plus weight="bold" className="size-3.5" />
                   </button>
@@ -312,18 +310,19 @@ function ClipBlock({ clip, color, text, left, width, selected, pps, onSelect, on
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
-      className={cn("absolute top-1.5 flex items-center gap-1 overflow-hidden rounded-[14px] px-2.5 text-[11px] font-bold leading-none text-white shadow-sm", selected ? "z-10 ring-[3px] ring-[#16210c]" : "")}
+      className={cn("absolute top-1.5 flex items-center gap-1 overflow-hidden rounded-[14px] px-2.5 text-[11px] font-bold leading-tight text-foreground", selected ? "z-10 ring-[3px] ring-[#16210c]" : "")}
       style={{
         left: left + (s - clip.start) * pps,
         width: Math.max(6, width + (e - s - (clip.end - clip.start)) * pps),
         bottom: 6,
-        background: `linear-gradient(180deg, ${color}, ${color}d9)`,
+        background: `color-mix(in srgb, ${color} 15%, white)`,
+        borderLeft: `4px solid ${color}`,
         touchAction: selected ? "none" : "auto",
       }}
     >
       {clip.kind === "shot" && clip.params.keys.length > 1
         ? clip.params.keys.map((k, i) => (
-            <span key={i} className="pointer-events-none absolute bottom-1 size-2 -translate-x-1/2 rotate-45 rounded-[2px] bg-white/90" style={{ left: `${Math.min(97, Math.max(3, k.at * 100))}%` }} />
+            <span key={i} className="pointer-events-none absolute bottom-1 size-2 -translate-x-1/2 rotate-45 rounded-[2px] bg-[#16210c]/60" style={{ left: `${Math.min(97, Math.max(3, k.at * 100))}%` }} />
           ))
         : null}
       <span className="truncate">{text}</span>

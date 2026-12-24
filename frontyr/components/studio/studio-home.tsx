@@ -56,7 +56,7 @@ export function StudioHome() {
         </div>
       </header>
 
-      <h1 className="mt-6 text-[28px] font-extrabold tracking-tight">Hi {me?.user?.name?.split(" ")[0] ?? "director"} 👋</h1>
+      <h1 className="mt-6 text-[28px] font-extrabold tracking-tight">Hi {me?.user?.name?.split(" ")[0] ?? "director"}</h1>
       <p className="text-sm text-muted-foreground">Pick up where you left off, or start something new.</p>
 
       {me && !me.features.ai ? (
@@ -68,12 +68,12 @@ export function StudioHome() {
       <div className="mt-5 space-y-2.5">
         {SAMPLES.map((sm, i) => (
           <button key={sm.id} onClick={() => openSample(sm.id)} className="flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
-            <span className="grid size-14 place-items-center rounded-2xl" style={{ background: i === 0 ? "linear-gradient(160deg,#d4d7db,#6b7075)" : "linear-gradient(160deg,#a5f3fc,#2cc4c0)" }}>
+            <span className="grid size-14 place-items-center rounded-2xl" style={{ background: i === 0 ? "linear-gradient(160deg,#d4d7db,#6b7075)" : "linear-gradient(160deg,#b4e05a,#4e9a1a)" }}>
               {i === 0 ? <Cube weight="fill" className="size-7 text-white" /> : <Flask weight="fill" className="size-7 text-white" />}
             </span>
             <span className="flex-1">
               <span className="flex items-center gap-2 text-[15px] font-bold">
-                {sm.title} <Badge color="#16b8a6">Sample</Badge>
+                {sm.title} <Badge>Sample</Badge>
               </span>
               <span className="block text-xs text-muted-foreground">{sm.blurb}</span>
             </span>

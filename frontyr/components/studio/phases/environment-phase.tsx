@@ -33,7 +33,7 @@ import { Input, Label, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { EnvironmentEditor, type EditorHandle, type ViewPreset } from "@/components/three/environment-editor";
 import { api, uploadFile } from "@/lib/api";
-import { useProjects } from "@/lib/store";
+import { saveVersion, useProjects } from "@/lib/store";
 import { PRIMITIVES, type Environment, type Primitive, type Project, type SceneObject } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
@@ -95,6 +95,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
     setBusy(instruction ? "refine" : "gen");
     try {
       const r = await api<{ offline: boolean; data: Environment }>("/api/ai/environment", { environment: env, style: project.style.prompt, context: sceneContext(project, env.id), instruction });
+      await saveVersion(project.id, `Before the AI changed ${env.name}`);
       setEnv((e) => Object.assign(e, { ...r.data, id: e.id, name: e.name, imageUrl: e.imageUrl, refUrl: e.refUrl, approved: false }));
       if (instruction) setPrompt("");
       setTab("3d");
@@ -143,23 +144,22 @@ export function EnvironmentPhase({ project }: { project: Project }) {
   const tools: Tool[] =
     tab === "image"
       ? [
-          { id: "ref", label: "Attach ref", icon: Paperclip, color: "#3ba7f5", onClick: () => fileRef.current?.click() },
-          { id: "gen", label: "Generate", icon: MagicWand, color: "#7ab82b", disabled: !!actions.busy, onClick: actions.generate },
-          { id: "regen", label: "From image", icon: ArrowsClockwise, color: "#8b6cf6", disabled: !!actions.busy || !(env.imageUrl || env.refUrl), onClick: actions.regenerate },
-          { id: "vision", label: "Vision check", icon: Scan, color: "#f25ca2", disabled: !!busy, onClick: runVision },
-          { id: "info", label: "Set info", icon: Info, color: "#64748b", active: panel === "info", onClick: () => toggle("info") },
+          { id: "ref", label: "Attach", icon: Paperclip, onClick: () => fileRef.current?.click() },
+          { id: "gen", label: "Generate", icon: MagicWand, disabled: !!actions.busy, onClick: actions.generate },
+          { id: "regen", label: "From image", icon: ArrowsClockwise, disabled: !!actions.busy || !(env.imageUrl || env.refUrl), onClick: actions.regenerate },
+          { id: "vision", label: "Check", icon: Scan, disabled: !!busy, onClick: runVision },
+          { id: "info", label: "Set info", icon: Info, active: panel === "info", onClick: () => toggle("info") },
         ]
       : obj
         ? [
-            { id: "color", label: "Colour", icon: PaintBucket, color: obj.color === "#ffffff" ? "#64748b" : obj.color, active: panel === "color", onClick: () => toggle("color") },
-            { id: "name", label: "Rename", icon: TextAa, color: "#3ba7f5", active: panel === "name", onClick: () => toggle("name") },
-            { id: "floor", label: "To floor", icon: ArrowLineDown, color: "#16b8a6", onClick: () => setObj(obj.id, (o) => void (o.position[1] = o.shape === "plane" ? o.position[1] : o.scale[1] / 2)) },
-            { id: "anim", label: obj.animated ? "Animated" : "Animate", icon: Sparkle, color: "#ffb020", active: !!obj.animated, onClick: () => setObj(obj.id, (o) => void (o.animated = !o.animated)) },
+            { id: "color", label: "Colour", icon: PaintBucket, active: panel === "color", onClick: () => toggle("color") },
+            { id: "name", label: "Rename", icon: TextAa, active: panel === "name", onClick: () => toggle("name") },
+            { id: "floor", label: "To floor", icon: ArrowLineDown, onClick: () => setObj(obj.id, (o) => void (o.position[1] = o.shape === "plane" ? o.position[1] : o.scale[1] / 2)) },
+            { id: "anim", label: obj.animated ? "Animated" : "Animate", icon: Sparkle, active: !!obj.animated, onClick: () => setObj(obj.id, (o) => void (o.animated = !o.animated)) },
             {
               id: "dup",
               label: "Duplicate",
               icon: Copy,
-              color: "#8b6cf6",
               onClick: () => {
                 const id = uid("o");
                 setEnv((e) => e.objects.push({ ...structuredClone(obj), id, name: `${obj.name} copy`, position: [obj.position[0] + 0.6, obj.position[1], obj.position[2]] }));
@@ -169,18 +169,17 @@ export function EnvironmentPhase({ project }: { project: Project }) {
             { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => (setEnv((e) => void (e.objects = e.objects.filter((o) => o.id !== obj.id))), setSelected(null), setPanel(null)) },
           ]
         : [
-            { id: "shape", label: "Add shape", icon: Plus, color: "#7ab82b", active: panel === "shape", onClick: () => toggle("shape") },
-            { id: "refine", label: "Refine", icon: MagicWand, color: "#8b6cf6", active: panel === "refine", onClick: () => toggle("refine") },
-            { id: "vision", label: "Vision check", icon: Scan, color: "#f25ca2", disabled: !!busy, onClick: runVision },
-            { id: "objects", label: "Objects", icon: Eye, color: "#3ba7f5", active: panel === "objects", onClick: () => toggle("objects") },
-            { id: "plate", label: "Picture camera", icon: Camera, color: "#0ea5e9", active: panel === "plate", onClick: () => toggle("plate") },
-            { id: "scale", label: "Cast scale", icon: PersonSimple, color: "#ff7a59", active: showCast, onClick: () => setShowCast(!showCast) },
-            { id: "info", label: "Set info", icon: Info, color: "#64748b", active: panel === "info", onClick: () => toggle("info") },
+            { id: "shape", label: "Add", icon: Plus, active: panel === "shape", onClick: () => toggle("shape") },
+            { id: "refine", label: "Refine", icon: MagicWand, active: panel === "refine", onClick: () => toggle("refine") },
+            { id: "vision", label: "Check", icon: Scan, disabled: !!busy, onClick: runVision },
+            { id: "objects", label: "Objects", icon: Eye, active: panel === "objects", onClick: () => toggle("objects") },
+            { id: "plate", label: "Picture camera", icon: Camera, active: panel === "plate", onClick: () => toggle("plate") },
+            { id: "scale", label: "Cast scale", icon: PersonSimple, active: showCast, onClick: () => setShowCast(!showCast) },
+            { id: "info", label: "Set info", icon: Info, active: panel === "info", onClick: () => toggle("info") },
             {
               id: "approve",
               label: env.approved ? "Approved" : "Approve set",
               icon: CheckCircle,
-              color: "#5f9a1c",
               active: !!env.approved,
               onClick: () => {
                 setEnv((e) => void (e.approved = !e.approved));
@@ -195,7 +194,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
       {/* Set picker */}
       <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-2">
         {project.environments.map((e) => (
-          <Chip key={e.id} active={e.id === env.id} color="#ffb020" onClick={() => (setEnvId(e.id), setSelected(null), setPanel(null))}>
+          <Chip key={e.id} active={e.id === env.id} onClick={() => (setEnvId(e.id), setSelected(null), setPanel(null))}>
             <MapPin weight="fill" /> {e.name}
             {e.approved ? <CheckCircle weight="fill" className="!size-3.5" /> : null}
           </Chip>
@@ -255,10 +254,10 @@ export function EnvironmentPhase({ project }: { project: Project }) {
         </div>
 
         {/* Panels slide up over the lower part of the viewport */}
-        <ToolPanel open={!!actions.open} title={actions.open === "regen" ? "Redraw from the image" : "Generate the set image"} tone="#7ab82b" onClose={actions.close} className="max-h-[80%]">
+        <ToolPanel open={!!actions.open} title={actions.open === "regen" ? "Redraw from the image" : "Generate the set image"} onClose={actions.close} className="max-h-[80%]">
           <GeneratePanel key={actions.open ?? "closed"} actions={actions} onPromptChange={(p) => setEnv((e) => void (e.prompt = p))} />
         </ToolPanel>
-        <ToolPanel open={panel === "plate"} title="Picture cameras" tone="#0ea5e9" onClose={() => setPanel(null)} className="max-h-[70%]">
+        <ToolPanel open={panel === "plate"} title="Picture cameras" onClose={() => setPanel(null)} className="max-h-[70%]">
           <div className="space-y-3">
             <p className="text-[12px] text-muted-foreground">Match the block-out to each picture of this set: look through the picture&apos;s camera, line the shapes up with the picture on top, and save the camera. Renders send the picture nearest each shot&apos;s camera and tell the model how the perspective changes.</p>
             <input
@@ -280,7 +279,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
               }}
             />
             {[{ i: -1, name: "Main picture", url: env.imageUrl ?? env.refUrl, plate: env.plate }, ...(env.views ?? []).map((v, i) => ({ i, name: v.name, url: v.url, plate: v.plate }))].map((p) => (
-              <div key={p.i} className={cn("flex items-center gap-2 rounded-[18px] p-2", plateIdx === p.i ? "bg-sky-50 ring-2 ring-sky-300" : "bg-muted")}>
+              <div key={p.i} className={cn("flex items-center gap-2 rounded-[18px] p-2", plateIdx === p.i ? "bg-brand-50 ring-2 ring-brand-300" : "bg-muted")}>
                 {p.url ? (
                   // eslint-disable-next-line @next/next/no-img-element -- user and generated pictures
                   <img src={p.url} alt="" className="h-12 w-20 shrink-0 rounded-xl object-cover" />
@@ -315,7 +314,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
             {view === "plate" ? (
               <label className="flex items-center gap-3 text-[11px] font-bold text-muted-foreground">
                 Picture on top
-                <input type="range" min={0} max={1} step={0.05} value={overlay} onChange={(e) => setOverlay(Number(e.target.value))} className="flex-1 accent-sky-500" />
+                <input type="range" min={0} max={1} step={0.05} value={overlay} onChange={(e) => setOverlay(Number(e.target.value))} className="flex-1 accent-[var(--brand-500)]" />
               </label>
             ) : null}
             {activePlate ? (
@@ -355,7 +354,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
             })}
           </div>
         </ToolPanel>
-        <ToolPanel open={panel === "refine"} title="Refine with a prompt" tone="#8b6cf6" onClose={() => setPanel(null)} className="max-h-[60%]">
+        <ToolPanel open={panel === "refine"} title="Refine with a prompt" onClose={() => setPanel(null)} className="max-h-[60%]">
           <form
             className="flex items-center gap-2"
             onSubmit={(e) => {
@@ -372,7 +371,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
             <ArrowsClockwise weight="fill" /> Regenerate the whole block-out
           </Button>
         </ToolPanel>
-        <ToolPanel open={panel === "objects"} title={`Objects · ${env.objects.length}`} tone="#3ba7f5" onClose={() => setPanel(null)} className="max-h-[70%]">
+        <ToolPanel open={panel === "objects"} title={`Objects · ${env.objects.length}`} onClose={() => setPanel(null)} className="max-h-[70%]">
           <ul className="space-y-1.5">
             {env.objects.map((o) => {
               const Icon = SHAPE_ICON[o.shape];
@@ -405,7 +404,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
             </>
           ) : null}
         </ToolPanel>
-        <ToolPanel open={panel === "info"} title={`${env.name} · set info`} tone="#64748b" onClose={() => setPanel(null)} className="max-h-[80%]">
+        <ToolPanel open={panel === "info"} title={`${env.name} · set info`} onClose={() => setPanel(null)} className="max-h-[80%]">
           <div className="space-y-3">
             <div>
               <Label>Description</Label>
@@ -442,7 +441,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
             </div>
           </div>
         </ToolPanel>
-        <ToolPanel open={panel === "vision" && !!vision} title="Vision check" tone="#f25ca2" onClose={() => setPanel(null)} className="max-h-[80%]">
+        <ToolPanel open={panel === "vision" && !!vision} title="Vision check" onClose={() => setPanel(null)} className="max-h-[80%]">
           {vision ? (
             <div className="space-y-3">
               {vision.score !== null ? (
@@ -474,7 +473,7 @@ export function EnvironmentPhase({ project }: { project: Project }) {
         </ToolPanel>
       </div>
 
-      <ToolBar tools={tools} className="mt-2" />
+      <ToolBar tools={tools} className="mt-2 pb-0" />
     </div>
   );
 }

@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   CaretLeft,
   CaretRight,
-  Check,
   Copy,
   Cube,
   FrameCorners,
@@ -47,14 +46,15 @@ import { FitFrame } from "../fit-frame";
 import { Tracks } from "../timeline/tracks";
 import { ActionPanel, AudioPanel, CameraPanel, LookFields, playClip, speak, type ActionSection, type AudioSection, type CameraSection } from "../timeline/panels";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
+import { HistoryControls } from "../history-controls";
 import { Chip } from "@/components/ui/chip";
 
 type Tab = "character" | "scene" | "audio" | "camera";
-const TABS: { id: Tab; label: string; icon: typeof UsersThree; color: string }[] = [
-  { id: "character", label: "Character", icon: UsersThree, color: "#8b6cf6" },
-  { id: "scene", label: "Scene", icon: Cube, color: "#ffb020" },
-  { id: "audio", label: "Audio", icon: Waveform, color: "#3ba7f5" },
-  { id: "camera", label: "Camera", icon: VideoCamera, color: "#ff7a59" },
+const TABS: { id: Tab; label: string; icon: typeof UsersThree }[] = [
+  { id: "character", label: "Character", icon: UsersThree },
+  { id: "scene", label: "Scene", icon: Cube },
+  { id: "audio", label: "Audio", icon: Waveform },
+  { id: "camera", label: "Camera", icon: VideoCamera },
 ];
 
 // Character: the cast. Scene: the props and objects that act. The location is a beat setting (Scene → Location).
@@ -80,7 +80,7 @@ function usePendingMotion(project: Project) {
             if (!x?.motionJob) return;
             if (r.job.status === "succeeded" && r.job.url) ((x.clipUrl = r.job.url), (x.motionJob = { ...x.motionJob, status: "succeeded" }));
             else x.motionJob = { ...x.motionJob, status: "failed", error: r.job.error };
-          });
+          }, { track: false });
           toast(r.job.status === "succeeded" ? "Generated motion is on the clip." : `Motion failed: ${r.job.error ?? ""} Credits refunded.`, r.job.status === "succeeded" ? "success" : "error");
         } catch {
           /* keep polling */
@@ -241,8 +241,7 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
   /* ── Bottom tools change with the selection (CapCut-style) ── */
   let tools: Tool[] = [];
   if (clip?.kind === "action") {
-    const color = project.characters.find((c) => c.id === clip.subjectId)?.color ?? "#ffb020";
-    const t1 = (id: ActionSection, label: string, icon: Tool["icon"]): Tool => ({ id, label, icon, color, active: panel === `action:${id}`, onClick: () => toggle(`action:${id}`) });
+    const t1 = (id: ActionSection, label: string, icon: Tool["icon"]): Tool => ({ id, label, icon, active: panel === `action:${id}`, onClick: () => toggle(`action:${id}`) });
     tools = [
       t1("edit", "Edit", PencilSimple),
       t1("path", "Path", Path),
@@ -250,19 +249,18 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
       t1("pose", "Pose", PersonArmsSpread),
       t1("facing", "Facing", Compass),
       t1("mocap", "Animate", Sparkle),
-      { id: "split", label: "Split", icon: Scissors, color: "#64748b", onClick: () => selectClip(mutate((d) => splitClip(d, clip.id, t)) ?? clip.id) },
-      { id: "dup", label: "Duplicate", icon: Copy, color: "#64748b", onClick: () => selectClip(mutate((d) => duplicateClip(d, clip.id))) },
+      { id: "split", label: "Split", icon: Scissors, onClick: () => selectClip(mutate((d) => splitClip(d, clip.id, t)) ?? clip.id) },
+      { id: "dup", label: "Duplicate", icon: Copy, onClick: () => selectClip(mutate((d) => duplicateClip(d, clip.id))) },
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: del },
     ];
   } else if (clip?.kind === "shot") {
-    const t1 = (id: CameraSection, label: string, icon: Tool["icon"]): Tool => ({ id, label, icon, color: CAMERA_COLOR, active: panel === `camera:${id}`, onClick: () => toggle(`camera:${id}`) });
+    const t1 = (id: CameraSection, label: string, icon: Tool["icon"]): Tool => ({ id, label, icon, active: panel === `camera:${id}`, onClick: () => toggle(`camera:${id}`) });
     tools = [
       t1("key", "Framing", FrameCorners),
       {
         id: "addkey",
         label: "Key here",
         icon: Plus,
-        color: CAMERA_COLOR,
         onClick: () => {
           patchClip<ShotClip>(clip.id)((c) => {
             addKey(c.params, Math.min(1, Math.max(0, (t - c.start) / Math.max(0.01, c.end - c.start))));
@@ -272,49 +270,49 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
         },
       },
       t1("shot", "Shot", PencilSimple),
-      { id: "split", label: "Cut here", icon: Scissors, color: "#64748b", onClick: () => selectClip(mutate((d) => splitClip(d, clip.id, t)) ?? clip.id) },
+      { id: "split", label: "Cut here", icon: Scissors, onClick: () => selectClip(mutate((d) => splitClip(d, clip.id, t)) ?? clip.id) },
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: del },
     ];
   } else if (clip && (clip.kind === "dialogue" || clip.kind === "sfx" || clip.kind === "ambience" || clip.kind === "music")) {
     const au = clip as DialogueClip | SoundClip;
     tools = [
-      ...(clip.kind !== "ambience" ? [{ id: "voice", label: clip.kind === "dialogue" ? "Voice" : "Audio", icon: Microphone, color: "#8b6cf6", active: panel === "audio:voice", onClick: () => toggle("audio:voice") } as Tool] : []),
-      { id: "text", label: clip.kind === "dialogue" ? "Line" : "Describe", icon: TextAa, color: "#3ba7f5", active: panel === "audio:text", onClick: () => toggle("audio:text") },
-      { id: "play", label: "Play", icon: Play, color: "#16b8a6", onClick: () => playClip(au) },
-      { id: "split", label: "Split", icon: Scissors, color: "#64748b", onClick: () => selectClip(mutate((d) => splitClip(d, clip.id, t)) ?? clip.id) },
+      ...(clip.kind !== "ambience" ? [{ id: "voice", label: clip.kind === "dialogue" ? "Voice" : "Audio", icon: Microphone, active: panel === "audio:voice", onClick: () => toggle("audio:voice") } as Tool] : []),
+      { id: "text", label: clip.kind === "dialogue" ? "Line" : "Describe", icon: TextAa, active: panel === "audio:text", onClick: () => toggle("audio:text") },
+      { id: "play", label: "Play", icon: Play, onClick: () => playClip(au) },
+      { id: "split", label: "Split", icon: Scissors, onClick: () => selectClip(mutate((d) => splitClip(d, clip.id, t)) ?? clip.id) },
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: del },
     ];
   } else if (clip?.kind === "scene") {
     tools = [
-      { id: "loc", label: "Location", icon: MapPin, color: "#7ab82b", active: panel === "location", onClick: () => toggle("location") },
+      { id: "loc", label: "Location", icon: MapPin, active: panel === "location", onClick: () => toggle("location") },
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: del },
     ];
   } else if (subjectId) {
     tools = [
-      { id: "add", label: "Add action", icon: Plus, color: "#7ab82b", onClick: () => selectClip(mutate((d) => addAction(d, subjectId, t).id), "action:edit") },
-      { id: "mark", label: "Start mark", icon: Footprints, color: "#8b6cf6", active: panel === "mark", onClick: () => toggle("mark") },
+      { id: "add", label: "Add action", icon: Plus, onClick: () => selectClip(mutate((d) => addAction(d, subjectId, t).id), "action:edit") },
+      { id: "mark", label: "Start mark", icon: Footprints, active: panel === "mark", onClick: () => toggle("mark") },
     ];
   } else if (tab === "character") {
     tools = [
-      { id: "addc", label: "Add character", icon: UserPlus, color: "#8b6cf6", active: panel === "add-character", onClick: () => toggle("add-character") },
-      { id: "add", label: "Add action", icon: Plus, color: "#7ab82b", active: panel === "who-action", onClick: () => toggle("who-action") },
+      { id: "addc", label: "Add character", icon: UserPlus, active: panel === "add-character", onClick: () => toggle("add-character") },
+      { id: "add", label: "Add action", icon: Plus, active: panel === "who-action", onClick: () => toggle("who-action") },
     ];
   } else if (tab === "scene") {
     tools = [
-      { id: "addo", label: "Add object", icon: Plus, color: "#ffb020", active: panel === "add-object", onClick: () => toggle("add-object") },
-      { id: "add", label: "Add action", icon: PersonSimpleWalk, color: "#7ab82b", active: panel === "who-action", onClick: () => toggle("who-action") },
-      { id: "loc", label: "Location", icon: MapPin, color: "#64748b", active: panel === "location", onClick: () => toggle("location") },
+      { id: "addo", label: "Add object", icon: Plus, active: panel === "add-object", onClick: () => toggle("add-object") },
+      { id: "add", label: "Add action", icon: PersonSimpleWalk, active: panel === "who-action", onClick: () => toggle("who-action") },
+      { id: "loc", label: "Location", icon: MapPin, active: panel === "location", onClick: () => toggle("location") },
     ];
   } else if (tab === "audio") {
     tools = [
-      { id: "line", label: "Add line", icon: Microphone, color: "#3ba7f5", active: panel === "who-line", onClick: () => toggle("who-line") },
-      { id: "sfx", label: "Add sound", icon: SpeakerHigh, color: "#16b8a6", onClick: () => selectClip(mutate((d) => addSound(d, "t-sfx", t)), "audio:text") },
-      { id: "gen", label: "Generate", icon: Sparkle, color: "#8b6cf6", active: panel === "gen-audio", onClick: () => toggle("gen-audio") },
+      { id: "line", label: "Add line", icon: Microphone, active: panel === "who-line", onClick: () => toggle("who-line") },
+      { id: "sfx", label: "Add sound", icon: SpeakerHigh, onClick: () => selectClip(mutate((d) => addSound(d, "t-sfx", t)), "audio:text") },
+      { id: "gen", label: "Generate", icon: Sparkle, active: panel === "gen-audio", onClick: () => toggle("gen-audio") },
     ];
   } else {
     tools = [
-      { id: "cut", label: activeShot ? "Cut here" : "Add shot", icon: Scissors, color: CAMERA_COLOR, onClick: () => selectClip(mutate((d) => addShot(d, t).id), "camera:key") },
-      ...(activeShot ? [{ id: "edit", label: "Framing", icon: FrameCorners, color: CAMERA_COLOR, onClick: () => selectClip(activeShot.id, "camera:key") } as Tool] : []),
+      { id: "cut", label: activeShot ? "Cut here" : "Add shot", icon: Scissors, onClick: () => selectClip(mutate((d) => addShot(d, t).id), "camera:key") },
+      ...(activeShot ? [{ id: "edit", label: "Framing", icon: FrameCorners, onClick: () => selectClip(activeShot.id, "camera:key") } as Tool] : []),
     ];
   }
 
@@ -348,24 +346,15 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
         <button onClick={onClose} aria-label="Close timeline" className="grid size-10 place-items-center rounded-full bg-white shadow-sm active:scale-90">
           <X weight="bold" className="size-5" />
         </button>
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
-          <button onClick={() => goBeat(bi - 1)} disabled={bi === 0} aria-label="Previous beat" className="grid size-9 place-items-center rounded-full bg-[#16210c] text-white active:scale-90 disabled:opacity-25">
-            <CaretLeft weight="bold" className="size-4" />
-          </button>
-          <div className="min-w-0 px-1 text-center">
-            <p className="truncate text-[15px] font-extrabold leading-tight" style={{ color: beat?.color }}>
-              {beat?.title ?? "—"}
-            </p>
-            <p className="text-[10.5px] font-bold text-muted-foreground">
-              Beat {bi + 1}/{beats.length}
-            </p>
-          </div>
-          <button onClick={() => goBeat(bi + 1)} disabled={bi >= beats.length - 1} aria-label="Next beat" className="grid size-9 place-items-center rounded-full bg-[#16210c] text-white active:scale-90 disabled:opacity-25">
-            <CaretRight weight="bold" className="size-4" />
-          </button>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[15px] font-extrabold leading-tight">{beat?.title ?? "Direct"}</h1>
+          <p className="text-[11px] font-semibold text-muted-foreground">
+            Beat {bi + 1} of {beats.length}
+          </p>
         </div>
-        <button onClick={onDone} aria-label="Lock edit and go to render" className="flex h-10 items-center gap-1 rounded-full bg-brand-gradient px-3.5 text-sm font-extrabold text-white shadow-md active:scale-95">
-          <Check weight="bold" className="size-4" /> Done
+        <HistoryControls project={project} />
+        <button onClick={onDone} aria-label="Approve the animatic and go to Video" className="flex h-10 items-center gap-1 rounded-full bg-brand-gradient px-3.5 text-sm font-extrabold text-white shadow-md active:scale-95">
+          Approve
         </button>
       </header>
 
@@ -444,7 +433,10 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
         ) : null}
         {/* floating transport */}
         <div className="absolute inset-x-0 bottom-2.5 flex justify-center">
-          <div className="flex items-center gap-1 rounded-full bg-black/55 p-1 pr-3 text-white shadow-lg backdrop-blur-md">
+          <div className="flex items-center gap-1 rounded-full bg-black/55 p-1 text-white shadow-lg backdrop-blur-md">
+            <button onClick={() => goBeat(bi - 1)} disabled={bi === 0} aria-label="Previous beat" className="grid size-9 place-items-center rounded-full active:scale-90 disabled:opacity-35">
+              <CaretLeft weight="bold" className="size-4" />
+            </button>
             <button onClick={() => (setPlaying(false), setT(beat?.start ?? 0))} aria-label="Back to beat start" className="grid size-9 place-items-center rounded-full active:scale-90">
               <SkipBack weight="fill" className="size-4" />
             </button>
@@ -454,6 +446,9 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
             <span className="pl-1.5 font-mono text-[11px] font-semibold">
               {formatTime(t - (beat?.start ?? 0))} <span className="text-white/55">/ {formatTime((beat?.end ?? 0) - (beat?.start ?? 0))}</span>
             </span>
+            <button onClick={() => goBeat(bi + 1)} disabled={bi >= beats.length - 1} aria-label="Next beat" className="grid size-9 place-items-center rounded-full active:scale-90 disabled:opacity-35">
+              <CaretRight weight="bold" className="size-4" />
+            </button>
           </div>
         </div>
       </div>
@@ -470,8 +465,7 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
                 select(null);
                 setPanel(null);
               }}
-              className={cn("flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full text-[12px] font-extrabold transition", on ? "text-white shadow-md" : "bg-white text-foreground/70")}
-              style={on ? { background: tb.color } : undefined}
+              className={cn("flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full text-[12px] font-extrabold transition", on ? "bg-brand-100 text-brand-800" : "bg-white text-foreground/70")}
             >
               <tb.icon weight="fill" className="size-4" /> {tb.label}
             </button>
@@ -482,7 +476,7 @@ export function TimelineEditor({ project, onClose, onDone }: { project: Project;
       {/* Tracks + panels that slide up over them (the preview never shrinks) */}
       <div className="relative flex min-h-0 flex-1 flex-col pt-1">
         {beat ? <Tracks project={project} tracks={tracks} range={{ start: beat.start, end: beat.end }} onSelectClip={(id) => selectClip(id)} onAdd={onAdd} onMoveClip={(id, s, e) => patchClip<Clip>(id)((c) => ((c.start = s), (c.end = e)))} /> : null}
-        <ToolPanel open={!!panel} title={panel ? panelTitle[panel] : ""} onClose={() => setPanel(null)} tone={TABS.find((x) => x.id === tab)?.color}>
+        <ToolPanel open={!!panel} title={panel ? panelTitle[panel] : ""} onClose={() => setPanel(null)} tone={subjectId ? project.characters.find((c) => c.id === subjectId)?.color : undefined}>
           {panel?.startsWith("action:") && clip?.kind === "action" ? <ActionPanel project={project} clip={clip} patch={patchClip<ActionClip>(clip.id)} section={panel.slice(7) as ActionSection} /> : null}
           {panel?.startsWith("camera:") && clip?.kind === "shot" ? <CameraPanel project={project} clip={clip} patch={patchClip<ShotClip>(clip.id)} section={panel.slice(7) as CameraSection} /> : null}
           {panel?.startsWith("audio:") && clip && (clip.kind === "dialogue" || clip.kind === "sfx" || clip.kind === "ambience" || clip.kind === "music") ? (

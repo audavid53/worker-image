@@ -154,7 +154,7 @@ export function ImageActions({ actions, hasImage, onPromptChange }: { actions: R
   return (
     <div className="space-y-2">
       <div className="flex gap-2">
-        <label className={cn(btn, "cursor-pointer bg-sky/12 text-sky")}>
+        <label className={cn(btn, "cursor-pointer bg-muted text-foreground/80")}>
           <Paperclip weight="fill" className={cn("size-6", actions.busy === "ref" && "animate-pulse")} />
           Attach ref
           <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => e.target.files?.[0] && actions.attach(e.target.files[0])} />
@@ -163,7 +163,7 @@ export function ImageActions({ actions, hasImage, onPromptChange }: { actions: R
           <MagicWand weight="fill" className={cn("size-6", actions.busy === "gen" && "animate-spin")} />
           Generate
         </button>
-        <button className={cn(btn, actions.open === "regen" ? "bg-violet text-white" : "bg-violet/12 text-violet")} onClick={actions.regenerate} disabled={!!actions.busy || !hasImage}>
+        <button className={cn(btn, actions.open === "regen" ? "bg-brand-500 text-white" : "bg-muted text-foreground/80")} onClick={actions.regenerate} disabled={!!actions.busy || !hasImage}>
           <ArrowsClockwise weight="fill" className={cn("size-6", actions.busy === "regen" && "animate-spin")} />
           From image
         </button>
@@ -195,7 +195,7 @@ export function ImageView({ imageUrl, refUrl, empty, onClearRef, className }: { 
           ) : null}
         </div>
       ) : refUrl ? (
-        <span className="absolute bottom-3 left-3 rounded-full bg-sky px-2 py-0.5 text-[10px] font-extrabold uppercase text-white">Reference</span>
+        <span className="absolute bottom-3 left-3 rounded-full bg-[#16210c] px-2 py-0.5 text-[10px] font-extrabold uppercase text-white">Reference</span>
       ) : null}
     </div>
   );

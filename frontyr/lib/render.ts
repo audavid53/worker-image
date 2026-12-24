@@ -57,6 +57,29 @@ export function buildSegments(project: Project, chunk: number, previous: RenderS
   return out;
 }
 
+/**
+ * Fingerprint of everything the captured previz shows. When it differs from the one stored with a
+ * segment's previz, the animatic has changed since and the previz must be captured again.
+ */
+export function previzKey(project: Project, seg: Pick<RenderSegment, "start" | "end">): string {
+  const inRange = (x: { start: number; end: number }) => x.start < seg.end - EPS && x.end > seg.start + EPS;
+  const beats = project.timeline.beats.filter(inRange);
+  const seen = JSON.stringify([
+    seg.start,
+    seg.end,
+    project.aspect,
+    project.bodies,
+    beats,
+    // Everything in these beats, not only the segment: an earlier action decides where a body stands now.
+    project.timeline.clips.filter((c) => (c.kind === "action" || c.kind === "shot" || c.kind === "scene") && beats.some((b) => c.start < b.end && c.end > b.start)),
+    project.characters.map((c) => [c.id, c.color, c.blockout, c.model?.url]),
+    project.environments.map((e) => [e.id, e.size, e.floorColor, e.skyColor, e.objects]),
+  ]);
+  let h = 5381;
+  for (let i = 0; i < seen.length; i++) h = ((h * 33) ^ seen.charCodeAt(i)) >>> 0;
+  return `${h.toString(36)}-${seen.length.toString(36)}`;
+}
+
 /* ───────────────────────── Natural-language blocking ───────────────────────── */
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
