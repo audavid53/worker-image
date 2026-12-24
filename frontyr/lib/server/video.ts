@@ -41,8 +41,9 @@ export async function createVideo(userId: string, body: z.infer<typeof VideoRequ
   if (prior) return prior;
 
   // Validate the request shape and every reference before charging anything.
-  providerInput(body, [], []);
-  const frameMode = body.mode === "frame";
+  // The real references are passed: several models refuse a request without any, and that must be said before charging.
+  const frameMode = body.mode !== "reference";
+  providerInput(body, body.referenceImageUrls, body.previzUrl && info.video && !frameMode ? [body.previzUrl] : []);
   const paths = [...body.referenceImageUrls, ...(body.previzUrl && !frameMode ? [body.previzUrl] : [])].map((u) => ownPath(u, userId));
   for (const p of paths) if (!(await exists(p))) throw new HttpError(400, "Upload every reference before generating.");
 

@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scene</title>
+<script>
+// The sealed frame. next.config.ts serves this page with a policy that allows no connections and
+// gives it an origin of its own. It starts one worker from the code it is handed, once.
+addEventListener("message", function start(e) {
+  if (e.source !== parent || !e.data || !e.data.worker || !e.ports[0]) return;
+  removeEventListener("message", start);
+  var url = URL.createObjectURL(new Blob([e.data.worker], { type: "text/javascript" }));
+  var w = new Worker(url);
+  w.postMessage({ port: e.ports[0] }, [e.ports[0]]);
+});
+parent.postMessage("scene-frame-ready", "*");
+</script>

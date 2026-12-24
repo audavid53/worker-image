@@ -28,6 +28,12 @@ const csp = [
   "form-action 'self' https://accounts.google.com",
 ].join("; ");
 
+// The sealed frame that runs AI-written scene code (public/scene/frame.html). `sandbox` gives it an
+// origin of its own, so it has no access to the app's page, cookies or storage; nothing can be fetched
+// or sent; code may only be evaluated here. The app's own policy (default-src 'self') stops it
+// navigating anywhere else.
+const sceneCsp = ["default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval' blob:", "worker-src blob:", "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'", "sandbox allow-scripts"].join("; ");
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   turbopack: {
@@ -41,7 +47,15 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/:path*",
+        source: "/scene/frame.html",
+        headers: [
+          { key: "Content-Security-Policy", value: sceneCsp },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      {
+        source: "/((?!scene/frame\\.html).*)",
         headers: [
           { key: "Content-Security-Policy", value: csp },
           { key: "X-Content-Type-Options", value: "nosniff" },

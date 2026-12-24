@@ -22,6 +22,7 @@ export async function structured<T extends z.ZodType>(opts: {
   input: string;
   images?: ImageInput[];
   fast?: boolean;
+  model?: string;
   effort?: "minimal" | "low" | "medium" | "high";
   /** Per-attempt timeout and retries, for calls that must finish well inside the route's limit. */
   timeoutMs?: number;
@@ -31,7 +32,7 @@ export async function structured<T extends z.ZodType>(opts: {
   for (const img of opts.images ?? []) content.push({ type: "input_image", image_url: img.url, detail: "auto" });
   try {
     const res = await openai().responses.parse({
-      model: opts.fast ? env.modelFast : env.modelReasoning,
+      model: opts.model ?? (opts.fast ? env.modelFast : env.modelReasoning),
       instructions: opts.instructions,
       input: [{ role: "user", content }],
       reasoning: { effort: opts.effort ?? (opts.fast ? "low" : "medium") },

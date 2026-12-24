@@ -92,7 +92,7 @@ function usePendingMotion(project: Project) {
   }, [key]);
 }
 
-function usePlayback(project: Project, end: number) {
+export function usePlayback(project: Project, end: number) {
   const playing = useEditor((s) => s.playing);
   useEffect(() => {
     if (!playing) {

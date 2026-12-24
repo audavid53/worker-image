@@ -170,3 +170,76 @@ export const PathAI = z.object({
   facing: z.number().nullable(),
   reasoning: z.string(),
 });
+
+/* Director's breakdown: open wording in every field, never a list to pick from. */
+const Words = (d: string) => z.string().describe(d);
+export const BreakdownAI = z.object({
+  beats: z.array(
+    z.object({
+      scriptBeat: z.string().describe("the id of the script beat it comes from"),
+      environment: z.string().describe("the environment id"),
+      purpose: Words("why the film needs this beat, and what the audience should feel or learn"),
+      intent: Words("what the character wants right now"),
+      emotion: z.string(),
+      who: z.array(z.string()).describe("ids of the characters in the beat, the one the beat is about first"),
+      action: Words("one action, present tense, physical and exact"),
+      startPose: z.string(),
+      endPose: z.string(),
+      eyeline: Words("who or what they look at"),
+      seconds: z.number().describe("1 to 12"),
+      path: Words("where they travel, with distances and heights in metres, or 'Stays in place'"),
+      speed: Words("timing and changes of speed"),
+      weight: Words("anticipation, weight and follow-through"),
+      staging: z.object({ world: Words("where in the place, relative to its landmarks"), screenStart: Words("where in the frame it starts: left, centre, right, upper, lower, off-screen"), screenEnd: z.string(), direction: Words("direction of travel across the frame") }),
+      camera: z.object({ size: z.string(), angle: z.string(), height: z.string(), lens: Words("in mm"), move: z.string(), follows: z.string() }),
+      cut: z.object({ reason: Words("why it cuts here, into this beat"), transition: z.string(), mustMatch: Words("what must match across the cut") }),
+      surroundings: Words("contact with objects, light, effects"),
+      sound: Words("sound effects, music cue or silence; not the spoken lines"),
+      overlay: Words("label, drawing or diagram to put on top and what it is pinned to; empty if none"),
+      lines: z.array(z.object({ who: z.string(), text: z.string(), delivery: z.string() })).describe("the script's spoken lines in this beat, word for word"),
+      assumed: z.array(z.string()).describe("names of the fields you had to guess because the script does not say, such as 'camera.lens' or 'surroundings'"),
+    }),
+  ),
+});
+export type BreakdownAI = z.infer<typeof BreakdownAI>;
+
+/* World: text for every card */
+export const WorldAI = z.object({
+  style: CastAI.shape.style,
+  characters: z.array(
+    z.object({
+      key: z.string(),
+      appearance: Words("face, hair, build, skin, distinguishing features"),
+      clothes: z.string(),
+      height: z.number().describe("metres"),
+      build: z.enum(["slim", "average", "stocky"]),
+      personality: z.string(),
+      moves: Words("how they move"),
+      carries: Words("props they carry, or 'Nothing'"),
+      voice: Words("how they sound, written as direction for a voice actor"),
+      color: Words("hex: the one colour that marks them in the preview, usually their hair or hat"),
+      prompt: Words("compact picture prompt with the same wording every time"),
+    }),
+  ),
+  environments: z.array(
+    z.object({
+      key: z.string(),
+      description: z.string(),
+      layout: Words("where things stand and how far apart, in metres, seen from the main camera side"),
+      landmarks: Words("2 to 5 things that make the place recognisable"),
+      timeOfDay: z.string(),
+      mood: z.string(),
+      lighting: z.string(),
+      prompt: Words("picture prompt for the empty place, no characters"),
+    }),
+  ),
+});
+export type WorldAI = z.infer<typeof WorldAI>;
+
+/* Scene engine */
+export const SceneCodeAI = z.object({ code: Words("the body of the scene function, plain JavaScript, no markdown"), notes: Words("one sentence on what changed or what could not be done") });
+export const SceneReviewAI = z.object({
+  passed: z.array(z.string()).describe("parts of the plan the frames and numbers show, a few words each"),
+  missed: z.array(z.string()).describe("parts that are wrong or not visible, each with the time and what is seen instead"),
+  fix: Words("what to change in the code, concretely; empty when nothing was missed"),
+});

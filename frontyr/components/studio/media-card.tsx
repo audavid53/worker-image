@@ -78,17 +78,17 @@ export function PillTabs<T extends string>({ value, onChange, options, className
   );
 }
 
-export function useImageActions({ kind, title, prompt, style, aspect, imageUrl, refUrl, onChange }: { kind: MediaKind; title: string; prompt: string; style: string; aspect: "square" | "portrait" | "landscape"; imageUrl?: string; refUrl?: string; onChange: (patch: { imageUrl?: string; refUrl?: string | undefined }) => void }) {
+export function useImageActions({ kind, title, prompt, style, aspect, imageUrl, refUrl, onChange, view, from }: { /** One view of a World card, and the picture a new one is drawn from. */ view?: string; from?: string; kind: MediaKind; title: string; prompt: string; style: string; aspect: "square" | "portrait" | "landscape"; imageUrl?: string; refUrl?: string; onChange: (patch: { imageUrl?: string; refUrl?: string | undefined }) => void }) {
   const [busy, setBusy] = useState<"gen" | "regen" | "ref" | null>(null);
   /** "gen" / "regen" while the prompt panel is open for that mode. */
   const [open, setOpen] = useState<"gen" | "regen" | null>(null);
   const run = async (mode: "gen" | "regen", text = prompt) => {
-    const source = mode === "regen" ? (imageUrl ?? refUrl) : undefined;
+    const source = mode === "regen" ? (imageUrl ?? refUrl) : from;
     if (mode === "regen" && !source) return toast("Attach a reference or generate an image first.");
     setBusy(mode);
     try {
       const provider = resolveProvider(useImageProvider.getState().provider);
-      const r = await api<{ url: string; offline: boolean }>("/api/ai/image", { kind, title, prompt: text || title, style, aspect, sourceUrl: source, provider });
+      const r = await api<{ url: string; offline: boolean }>("/api/ai/image", { kind, title, prompt: text || title, style, aspect, sourceUrl: source, provider, view });
       onChange({ imageUrl: r.url });
       setOpen(null);
       if (r.offline) toast("Placeholder image: no image model is configured on this server yet.");

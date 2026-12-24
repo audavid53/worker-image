@@ -11,6 +11,8 @@ export const env = {
   allowGuest: e.ALLOW_GUEST === "true" || e.NODE_ENV !== "production",
   openaiKey: e.OPENAI_API_KEY ?? "",
   modelReasoning: e.OPENAI_REASONING_MODEL || "gpt-5.5",
+  /** Writes and reviews scene code. */
+  modelScene: e.OPENAI_SCENE_MODEL || e.OPENAI_REASONING_MODEL || "gpt-5.5",
   modelFast: e.OPENAI_FAST_MODEL || "gpt-5.4-mini",
   modelImage: e.OPENAI_IMAGE_MODEL || "gpt-image-2",
   modelTts: e.OPENAI_TTS_MODEL || "gpt-4o-mini-tts",

@@ -15,6 +15,9 @@ import { api } from "@/lib/api";
 import { buildTimeline } from "@/lib/build-timeline";
 import { formatTime } from "@/lib/utils";
 import { ScriptPhase } from "./phases/script-phase";
+import { breakDown, StoryPhase, toBreakDown, type StoryTab } from "./phases/story-phase";
+import { WorldCards, writeWorld } from "./phases/world-cards";
+import { worldWritten } from "@/lib/world";
 import { WorldPhase } from "./phases/world-phase";
 import { HistoryControls } from "./history-controls";
 import { Rail } from "./rail";
@@ -22,6 +25,7 @@ import { STAGE_ICON } from "./stage-icons";
 
 // 3D-heavy stages load on demand (keeps the first paint light on phones).
 const TimelineEditor = dynamic(() => import("./phases/timeline-phase").then((m) => m.TimelineEditor), { ssr: false, loading: () => <PhaseLoading /> });
+const SceneEditor = dynamic(() => import("./direct/scene-editor").then((m) => m.SceneEditor), { ssr: false, loading: () => <PhaseLoading /> });
 const VideoEditor = dynamic(() => import("./phases/video-phase").then((m) => m.VideoEditor), { ssr: false, loading: () => <PhaseLoading /> });
 
 function PhaseLoading() {
@@ -40,6 +44,7 @@ export function Workspace({ id }: { id: string }) {
   const me = useMe();
   const [busy, setBusy] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
+  const [storyTab, setStoryTab] = useState<StoryTab>("script");
   // Direct and Video are full-screen editors; closing one returns to the stage navigation.
   const [editorOpen, setEditorOpen] = useState(true);
 
@@ -110,12 +115,42 @@ export function Workspace({ id }: { id: string }) {
     }
   };
 
+  // AI-built scenes: Story ends with a complete breakdown, World with every card written.
+  const scenes = project.engine === "scenes";
+  const todo = scenes && project.phase === "story" ? toBreakDown(project) : [];
+  const blank = scenes && project.phase === "world" && !worldWritten(project);
+  const attempt = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "That did not work", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const step = !scenes
+    ? {
+        label: busy ? "Building the animatic…" : project.phase === "story" ? "Approve story" : project.timeline.clips.length ? "Approve world" : "Approve world and build animatic",
+        run: project.phase === "story" ? () => approve("story", "world") : buildAnimatic,
+      }
+    : project.phase === "story"
+      ? todo.length
+        ? {
+            label: busy ? "Breaking it down…" : project.directed?.length ? "Update the breakdown" : "Break it into beats",
+            run: () => attempt(async () => (setStoryTab("breakdown"), await breakDown(project, todo))),
+          }
+        : { label: "Approve story", run: () => approve("story", "world") }
+      : blank
+        ? { label: busy ? "Writing the cards…" : "Write the cards", run: () => attempt(() => writeWorld(project)) }
+        : { label: busy ? "Writing the cards…" : "Approve world", run: () => approve("world", "direct") };
+
   const editorStage = project.phase === "direct" || project.phase === "video";
   if (editorStage && editorOpen) {
     const close = () => (setEditorOpen(false), setRailOpen(true));
     return (
       <div className="mx-auto h-dvh max-w-[520px] bg-background">
-        {project.phase === "direct" ? <TimelineEditor project={project} onClose={close} onDone={() => approve("direct", "video")} /> : <VideoEditor project={project} onClose={close} />}
+        {project.phase === "direct" && scenes ? <SceneEditor project={project} onClose={close} onDone={() => approve("direct", "video")} /> : project.phase === "direct" ? <TimelineEditor project={project} onClose={close} onDone={() => approve("direct", "video")} /> : <VideoEditor project={project} onClose={close} />}
       </div>
     );
   }
@@ -133,15 +168,15 @@ export function Workspace({ id }: { id: string }) {
           <HistoryControls project={project} disabled={busy} />
         </header>
         <main className="relative flex min-h-0 flex-1 flex-col">
-          {project.phase === "story" && <ScriptPhase project={project} />}
-          {project.phase === "world" && <WorldPhase project={project} />}
+          {project.phase === "story" && (scenes ? <StoryPhase project={project} tab={storyTab} onTab={setStoryTab} busy={busy} /> : <ScriptPhase project={project} />)}
+          {project.phase === "world" && (scenes ? <WorldCards project={project} busy={busy} onWrite={(notes) => attempt(() => writeWorld(project, notes))} /> : <WorldPhase project={project} />)}
           {editorStage && <EditorLanding project={project} onOpen={() => setEditorOpen(true)} />}
         </main>
         {/* One main button per stage: approve and move on. */}
         {editorStage ? null : (
           <footer className="relative z-30 bg-white px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-2">
-            <Button variant="primary" className="h-12 w-full" disabled={busy} onClick={project.phase === "story" ? () => approve("story", "world") : buildAnimatic}>
-              {busy ? "Building the animatic…" : project.phase === "story" ? "Approve story" : project.timeline.clips.length ? "Approve world" : "Approve world and build animatic"}
+            <Button variant="primary" className="h-12 w-full" disabled={busy} onClick={step.run}>
+              {step.label}
               {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <ArrowRight weight="bold" />}
             </Button>
           </footer>

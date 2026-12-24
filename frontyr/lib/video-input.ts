@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { HttpError } from "./server/errors";
-import { clipSeconds, MAX_CLIP_SECONDS, MIN_CLIP_SECONDS, supports, VIDEO_OPTION_IDS, VIDEO_OPTIONS, type VideoOptionInfo } from "./video-options";
+import { clipSeconds, MAX_CLIP_SECONDS, MIN_CLIP_SECONDS, promptLimit, supports, VIDEO_OPTION_IDS, VIDEO_OPTIONS, type VideoOptionInfo } from "./video-options";
 
 // Request validation and the per-model request body (pure, unit-tested in tests/video.test.ts).
 
@@ -16,8 +16,8 @@ export const VideoRequest = z.object({
   referenceImageUrls: z.array(mediaUrl).max(9),
   seed: z.number().int().min(0).max(2 ** 32 - 1).optional(),
   requestKey: z.string().regex(/^[\w-]{8,128}$/),
-  /** reference: the block-out video (and pictures) guide the motion; frame: start from the block-out's first frame (cheaper). */
-  mode: z.enum(["reference", "frame"]).default("reference"),
+  /** reference: the block-out video (and pictures) guide the motion; frame: start from the block-out's first frame (cheaper); words: the prompt and pictures only. */
+  mode: z.enum(["reference", "frame", "words"]).default("reference"),
 });
 export type VideoRequestT = z.infer<typeof VideoRequest>;
 
@@ -43,13 +43,11 @@ function refWords(prompt: string, family: string) {
   }
 }
 
-const PROMPT_LIMIT: Record<string, number> = { minimax: 7000, kling: 12000 };
-
 /** First-frame mode: one picture (the block-out's first frame) and the prompt; nothing else is sent. */
 function frameInput(input: VideoRequestT, option: VideoOptionInfo, image: string | undefined): { provider: VideoOptionInfo["provider"]; model: string; input: Record<string, unknown> } {
   if (!image) throw new HttpError(400, "First-frame mode starts from the block-out's first frame. Capture the previz first.");
   const prompt = input.prompt.replace(/@Image\d+/g, "the first frame").replace(/@Video\d+/g, "the motion described");
-  const max = PROMPT_LIMIT[option.family] ?? 4000;
+  const max = promptLimit(option.family);
   if (prompt.length > max) throw new HttpError(400, `${option.label} prompts must be ${max} characters or fewer.`);
   const seconds = input.seconds;
   if (option.family === "minimax") {
@@ -62,17 +60,18 @@ function frameInput(input: VideoRequestT, option: VideoOptionInfo, image: string
 
 export function providerInput(input: VideoRequestT, images: string[], videos: string[]) {
   const option: VideoOptionInfo = VIDEO_OPTIONS[input.option];
-  if (!supports(input.option, input.mode)) throw new HttpError(400, `${option.label} can't run in ${input.mode === "frame" ? "first-frame" : "block-out video"} mode.`);
+  if (!supports(input.option, input.mode)) throw new HttpError(400, `${option.label} can't run in ${input.mode === "frame" ? "first-frame" : input.mode === "words" ? "words-only" : "block-out video"} mode.`);
   if (input.mode === "frame" && option.video) {
     if (input.referenceImageUrls.length > 1) throw new HttpError(400, "First-frame mode sends only the block-out's first frame.");
     return frameInput(input, option, images[0]);
   }
   if (input.referenceImageUrls.length > option.images) throw new HttpError(400, `${option.label} takes up to ${option.images} pictures.`);
   const prompt = refWords(input.prompt, option.family);
-  const max = PROMPT_LIMIT[option.family] ?? 4000;
+  const max = promptLimit(option.family);
   if (prompt.length > max) throw new HttpError(400, `${option.label} prompts must be ${max} characters or fewer. Switch the prompt style or shorten the sequence.`);
   const seconds = input.seconds;
-  const v = videos.length ? videos : undefined;
+  if (input.mode === "words" && !images.length && /^ws-/.test(option.family)) throw new HttpError(400, `${option.label} needs at least one picture. Add a character or place picture in World, or choose a MiniMax model.`);
+  const v = videos.length && input.mode !== "words" ? videos : undefined;
   const im = images.length ? images : undefined;
   const seed = input.seed ?? 0;
   const body: Record<string, unknown> = (() => {
@@ -83,7 +82,7 @@ export function providerInput(input: VideoRequestT, images: string[], videos: st
           content: [
             { type: "text", text: prompt },
             ...images.map((url) => ({ type: "image_url", image_url: { url }, role: "reference_image" })),
-            ...videos.map((url) => ({ type: "video_url", video_url: { url }, role: "reference_video" })),
+            ...(v ?? []).map((url) => ({ type: "video_url", video_url: { url }, role: "reference_video" })),
           ],
           duration: seconds,
           resolution: option.resolution,

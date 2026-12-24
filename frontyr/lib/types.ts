@@ -5,7 +5,7 @@ import { z } from "zod";
 export const VIDEO_TYPES = [
   { id: "story", label: "Story", blurb: "Characters, scenes, a beginning-middle-end.", available: true },
   { id: "skit", label: "Skit", blurb: "Short comedic beats with a punchline.", available: true },
-  { id: "educational", label: "Educational", blurb: "Explain a concept with visuals.", available: false },
+  { id: "educational", label: "Educational", blurb: "Explain a concept with visuals.", available: true },
   { id: "motion", label: "Motion graphics", blurb: "Type, shapes and kinetic layouts.", available: false },
 ] as const;
 export type VideoType = (typeof VIDEO_TYPES)[number]["id"];
@@ -88,7 +88,153 @@ export interface ScriptBeat {
   scenes: ScriptScene[];
 }
 
+/* ───────────────────────── Director's breakdown ───────────────────────── */
+// One directed beat is one action. The text fields are open wording on purpose: there are no lists
+// to pick from. `assumed` names the fields the AI had to guess, so the user can check them.
+
+export interface DirectedLine {
+  id: string;
+  who: string; // character id
+  text: string;
+  delivery: string;
+  /** Seconds from the start of the beat. */
+  at: number;
+  seconds: number;
+  audio?: { source: "tts" | "upload" | "browser"; url?: string };
+}
+
+export interface DirectedBeat {
+  id: string;
+  /** The script beat and scene it comes from. */
+  scriptBeatId: string;
+  environmentId: string;
+  purpose: string;
+  intent: string;
+  emotion: string;
+  /** Character ids in the beat. */
+  who: string[];
+  action: string;
+  startPose: string;
+  endPose: string;
+  eyeline: string;
+  seconds: number;
+  path: string;
+  speed: string;
+  weight: string;
+  staging: { world: string; screenStart: string; screenEnd: string; direction: string };
+  camera: { size: string; angle: string; height: string; lens: string; move: string; follows: string };
+  cut: { reason: string; transition: string; mustMatch: string };
+  surroundings: string;
+  sound: string;
+  soundAudio?: { source: "tts" | "upload" | "browser"; url?: string };
+  overlay: string;
+  lines: DirectedLine[];
+  /** Paths of the fields the AI guessed ("camera.lens"). */
+  assumed: string[];
+  /** An approved beat is locked: nothing rewrites it until it is unlocked. */
+  status: "draft" | "approved";
+  scene?: BeatScene;
+  /** What the scene really does, read from playing it (lib/scene/measure.ts). */
+  measured?: MeasuredClip[];
+  /** Where each subject is on screen over time, read from the scene: prompts and pinned labels use it. */
+  seen?: Record<string, SeenAt[]>;
+}
+
+/** [seconds, x, y, share of the frame height, depth in metres, degrees between the camera and its front]. x and y run −1…1. */
+export type SeenAt = [number, number, number, number, number, number];
+
+export type MeasuredTrack = "action" | "path" | "camera" | "effects" | "transition" | "sound" | "2d";
+
+export interface MeasuredClip {
+  id: string;
+  track: MeasuredTrack;
+  /** The subject it belongs to (action and path). */
+  who?: string;
+  label: string;
+  /** Seconds from the start of the beat. */
+  start: number;
+  end: number;
+  data: Record<string, number | string>;
+  matchesPlan: boolean;
+  note?: string;
+  /** The cue in the scene's code this clip came from: its timing can be edited directly. */
+  cue?: string;
+}
+
+export interface SceneControl {
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+}
+
+export interface SceneReview {
+  round: number;
+  passed: string[];
+  missed: string[];
+}
+
+/** One attempt at a beat: enough to bring it back exactly. */
+export interface SceneVersion {
+  id: string;
+  label: string;
+  at: string;
+  code: string;
+  /** The length the code was written for. */
+  built: number;
+  seconds: number;
+  controls: SceneControl[];
+  cues: Record<string, [number, number]>;
+  by: "ai" | "draft";
+  world: string;
+  start?: SceneState;
+  cast: SceneCast[];
+  window?: [number, number];
+}
+
+/** A beat's scene: code written by the AI, run only inside the sealed frame (lib/scene/host.ts). */
+export interface BeatScene {
+  code: string;
+  by: "ai" | "draft";
+  built: number;
+  /** The part of the code's time this beat plays, after a split. */
+  window?: [number, number];
+  /** What it was built on, kept with it: the set (by fingerprint), the start state and the cast. Changes elsewhere never alter a built beat. */
+  world: string;
+  start?: SceneState;
+  cast: SceneCast[];
+  controls: SceneControl[];
+  /** Direct timing edits, by cue id (seconds, in the code's own time). */
+  cues: Record<string, [number, number]>;
+  review: SceneReview[];
+  versions: SceneVersion[];
+  /** Where everything stands on the last frame; the next beat starts here. */
+  end?: SceneState;
+}
+
+export interface SceneCast {
+  id: string;
+  name: string;
+  height: number;
+  build: string;
+  color: string;
+  kind: string;
+  looks: string;
+}
+
+export type SceneState = Record<string, { p: Vec3; ry: number }>;
+
 /* ───────────────────────── Style & cast ───────────────────────── */
+
+export interface WorldImage {
+  id: string;
+  view: string; // "Front", "Side", "Wide view"
+  url: string;
+  source: "generated" | "uploaded";
+  /** The front picture it was redrawn from. */
+  from?: string;
+}
 
 export interface StyleCard {
   name: string;
@@ -155,6 +301,13 @@ export interface Character {
   flaw: string;
   arc: string;
   voice: string; // how they sound, used by TTS instructions
+  clothes?: string;
+  /** How they move. */
+  moves?: string;
+  /** What they carry. */
+  carries?: string;
+  /** More pictures of the same person: side, back, expressions, props. `imageUrl` is the front view. */
+  images?: WorldImage[];
   ttsVoice?: string;
   /** ElevenLabs voice id (lib/voices.ts) used for this character's lines. */
   elevenVoice?: string;
@@ -191,6 +344,18 @@ export interface Environment {
   description: string;
   mood: string;
   lighting: string;
+  /** Where things are, in words. */
+  layout?: string;
+  landmarks?: string;
+  timeOfDay?: string;
+  /** Other angles. `imageUrl` is the wide view. */
+  images?: WorldImage[];
+  /** The simple set every scene here shares: code, written once with the first scene (never edited by hand). */
+  setCode?: string;
+  /** What the place's card said when the set was written. */
+  setFrom?: string;
+  /** Earlier versions of the set that built beats still use, by fingerprint. */
+  oldSets?: Record<string, string>;
   prompt: string;
   imageUrl?: string;
   refUrl?: string;
@@ -494,7 +659,7 @@ export interface RenderSettings {
   model: VideoModel;
   genModel?: GenModel;
   /** "reference": the block-out video guides the motion; "frame": start from its first frame (half the credits). */
-  videoMode?: "reference" | "frame";
+  videoMode?: "reference" | "frame" | "words";
   segments: RenderSegment[];
   music?: MusicClip[];
 }
@@ -520,6 +685,14 @@ export interface Project {
   environments: Environment[];
   timeline: Timeline;
   render: RenderSettings;
+  /** "scenes": the animatic is AI-written code per beat. Missing on older projects, which keep the block timeline. */
+  engine?: "scenes";
+  /** Educational projects: what the viewer should be able to do afterwards. */
+  goal?: string;
+  /** The director's breakdown, in film order. */
+  directed?: DirectedBeat[];
+  /** What each script beat said when it was broken down (scriptKey), to spot a breakdown that is out of date. */
+  directedFrom?: Record<string, string>;
   /** The 2D layer, on top of the video. */
   overlays: OverlayClip[];
   /** Hides the 2D layer in the player and leaves it out of the export. */

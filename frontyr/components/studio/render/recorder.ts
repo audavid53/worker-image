@@ -72,6 +72,12 @@ export async function recordPreview(o: RecordOptions): Promise<{ blob: Blob; fir
   if (o.forcePreviz) ed.setPrevizRender(true);
   ed.setT(o.from);
   await new Promise((r) => setTimeout(r, 400));
+  // AI-built scenes are drawn in another process: wait until the first picture asked for has arrived.
+  for (let i = 0; i < 80; i++) {
+    const c = o.container.querySelector<HTMLCanvasElement>("canvas[data-scene]");
+    if (!c || Math.abs(Number(c.dataset.t ?? -1) - o.from) < 0.02) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
 
   const tracks: MediaStreamTrack[] = [...canvas.captureStream(30).getVideoTracks()];
   let dest: MediaStreamAudioDestinationNode | null = null;

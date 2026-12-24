@@ -27,7 +27,8 @@ export interface VideoOptionInfo {
   frame?: { model?: string; creditsPerSecond: number };
 }
 
-export type VideoMode = "reference" | "frame";
+/** words: nothing of the animatic is sent; the prompt (and pictures) carry it. */
+export type VideoMode = "reference" | "frame" | "words";
 
 export const VIDEO_OPTIONS = {
   // MiniMax direct. Lite (MiniMax's own) and NC (hosted by a MiniMax partner) are the cheapest that
@@ -62,14 +63,21 @@ export const DEFAULT_VIDEO_OPTION: VideoOptionId = "h3-lite-480";
 /** Credits per second for an option in a mode (first frame is half price where the option offers it). */
 export function perSecond(id: VideoOptionId, mode: VideoMode = "reference"): number {
   const o: VideoOptionInfo = VIDEO_OPTIONS[id];
-  return mode === "frame" && o.frame ? o.frame.creditsPerSecond : o.creditsPerSecond;
+  // Without the block-out video only the output is billed, which is the first-frame price where there is one.
+  return mode !== "reference" && o.frame ? o.frame.creditsPerSecond : o.creditsPerSecond;
 }
 
 /** Whether an option can run in a mode. Every option runs in the normal mode (frame-only models start from the first picture); first-frame mode needs a frame model. */
 export function supports(id: VideoOptionId, mode: VideoMode): boolean {
   const o: VideoOptionInfo = VIDEO_OPTIONS[id];
+  // An option that re-renders the previz itself has nothing to work on without it.
+  if (mode === "words") return o.video === "reference";
   return mode === "frame" ? !!o.frame || !o.video : true;
 }
+
+/** The longest prompt an option takes, in characters. */
+const PROMPT_LIMIT: Partial<Record<VideoFamily, number>> = { minimax: 7000, kling: 12000 };
+export const promptLimit = (family: VideoFamily) => PROMPT_LIMIT[family] ?? 4000;
 
 /** Providers render 4–15 s per clip. */
 export const MIN_CLIP_SECONDS = 4;

@@ -1,9 +1,12 @@
 // Phase 5: split the film into render segments (≤ 10/15/30 s, cut on shot boundaries) and compile
 // each segment's timeline data into a prompt for a chosen video model.
-import { cameraTags, describeCamera, solveCamera } from "./camera";
+import { cameraMoments, cameraTags, describeCamera, solveCamera } from "./camera";
 import { beatAt, environmentForBeat, lookupAt, subjectAt, subjectName, aspectRatio, subjectsInBeat, trackOf } from "./scene-state";
 import type { ActionClip, Beat, DialogueClip, Environment, PlateCamera, Project, RenderSegment, ShotClip, SoundClip, VideoModel, Vec3 } from "./types";
 import { formatTime } from "./utils";
+import { beatSpans, fingerprint } from "./directed";
+import { specFor } from "./scene/spec";
+import { collectScenes } from "./scene/segment";
 import { describePacing, motionAt } from "./keys";
 import { holdSentence, MOTION_INFO, POSE_INFO } from "./motions";
 
@@ -64,6 +67,8 @@ export function buildSegments(project: Project, chunk: number, previous: RenderS
 export function previzKey(project: Project, seg: Pick<RenderSegment, "start" | "end">): string {
   const inRange = (x: { start: number; end: number }) => x.start < seg.end - EPS && x.end > seg.start + EPS;
   const beats = project.timeline.beats.filter(inRange);
+  // AI-built scenes: what is seen is the scenes' code and what they were built on.
+  if (project.engine === "scenes") return fingerprint([seg.start, seg.end, project.aspect, beatSpans(project).filter(inRange).map((s) => [s.start, s.beat.scene ? specFor(project, s.beat) : null])]);
   const seen = JSON.stringify([
     seg.start,
     seg.end,
@@ -337,6 +342,8 @@ export interface SegmentData {
     camera: string;
     /** MiniMax-style bracket commands for the camera's moves in this window. */
     tags: string;
+    /** The same commands, each with the seconds it covers. */
+    moments: { at: number; end: number; tag: string }[];
     /** On-screen size of the characters at the start of the shot. */
     framing: string;
     blocking: string[];
@@ -350,8 +357,10 @@ export interface SegmentData {
     perspective: string;
     /** True when every acting character plays a real motion clip (the previz carries the motion). */
     detailed: boolean;
-    actions: { at: number; who: string; text: string }[];
-    dialogue: { at: number; who: string; delivery: string; text: string }[];
+    /** More to say about the shot, from the plan. */
+    notes?: string[];
+    actions: { at: number; end: number; who: string; text: string }[];
+    dialogue: { at: number; end: number; who: string; delivery: string; text: string }[];
     sounds: { at: number; text: string }[];
   }[];
   ambience: string[];
@@ -389,6 +398,7 @@ function travels(project: Project, shot: ShotClip, from: number, to: number): bo
 }
 
 export function collectSegment(project: Project, segment: RenderSegment): SegmentData {
+  if (project.engine === "scenes") return collectScenes(project, segment);
   const { start, end } = segment;
   const beat = project.timeline.beats.find((b) => b.id === segment.beatId) ?? beatAt(project, start);
   const env = environmentForBeat(project, beat);
@@ -410,6 +420,7 @@ export function collectSegment(project: Project, segment: RenderSegment): Segmen
   const shots = windows.map(({ shot, from, to }) => {
     const inWin = <T extends { start: number; end: number }>(xs: T[]) => xs.filter((x) => overlaps(x.start, x.end, from, to)).sort((a, b) => a.start - b.start);
     const at = (t: number) => Math.max(0, Math.max(t, from) - start);
+    const until = (t: number) => Math.min(t, to) - start;
     const acting = inWin(actions).filter((a) => project.characters.some((c) => c.id === a.subjectId));
     return {
       id: shot?.shotId ?? "—",
@@ -417,6 +428,7 @@ export function collectSegment(project: Project, segment: RenderSegment): Segmen
       to: to - start,
       camera: shot ? describeCamera(shot, name, from, to) : "Camera: wide establishing view.",
       tags: shot ? cameraTags(shot, from, to, travels(project, shot, from, to)) : "[Static shot]",
+      moments: shot ? cameraMoments(shot, from, to, travels(project, shot, from, to)).map((m) => ({ at: m.at - start, end: m.end - start, tag: m.tag })) : [{ at: from - start, end: to - start, tag: "[Static shot]" }],
       framing: shot ? framingWords(project, shot, from + 0.01) : "",
       blocking: shot ? blockingWords(project, shot, from + 0.01) : [],
       movement: shot ? movementWords(project, shot, from, to) : [],
@@ -427,8 +439,8 @@ export function collectSegment(project: Project, segment: RenderSegment): Segmen
       // Held props are described once, as Props (holds).
       actions: inWin(actions)
         .filter((a) => !a.holder)
-        .map((a) => ({ at: at(a.start), who: name(a.subjectId), text: actionText(a) })),
-      dialogue: inWin(dialogue).map((d) => ({ at: at(d.start), who: name(d.characterId), delivery: d.delivery, text: d.text })),
+        .map((a) => ({ at: at(a.start), end: until(a.end), who: name(a.subjectId), text: actionText(a) })),
+      dialogue: inWin(dialogue).map((d) => ({ at: at(d.start), end: until(d.end), who: name(d.characterId), delivery: d.delivery, text: d.text })),
       sounds: [
         ...inWin(sounds).map((x) => ({ at: at(x.start), text: x.text })),
         ...inWin(actions)
@@ -455,7 +467,6 @@ export function collectSegment(project: Project, segment: RenderSegment): Segmen
   };
 }
 
-const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
 const AVOID = "No on-screen text, captions, subtitles or watermarks. Keep every character on-model and consistent between shots. No extra characters.";
 
@@ -468,7 +479,7 @@ const REF_KIND: Record<PromptRef["kind"], string> = {
 };
 
 /** The reference pictures and the previz, named the way the studio writes them (@Image1, @Video1). */
-export function referenceLines(refs: PromptRef[], video: boolean, detailed: boolean, blocks = true): string[] {
+export function referenceLines(refs: PromptRef[], video: boolean, detailed: boolean, blocks: boolean | string = true): string[] {
   const out: string[] = [];
   if (refs.length) out.push(`References: ${refs.map((r, i) => `@Image${i + 1} is ${r.kind === "character" ? `${r.label}'s ${REF_KIND.character}` : r.kind === "set" ? `${REF_KIND.set} (${r.label})` : REF_KIND[r.kind]}`).join("; ")}.`);
   if (video)
@@ -477,7 +488,7 @@ export function referenceLines(refs: PromptRef[], video: boolean, detailed: bool
         ? "@Video1 is the 3D animatic of this shot: follow its camera, lens, framing, set layout, timing and body motion closely, and restyle it into the final look."
         : "@Video1 is the 3D block-out of this shot: copy its camera, lens, framing, set layout, where everyone stands and when they move. Its bodies are placeholders holding poses, so animate everyone naturally and expressively as described. Objects carried in hands are not shown in it; add them as described.",
     );
-  if (video && blocks) out.push(BLOCK_LEGEND);
+  if (video && blocks) out.push(typeof blocks === "string" ? blocks : BLOCK_LEGEND);
   return out;
 }
 
@@ -486,6 +497,10 @@ export const BLOCK_LEGEND =
   "In the block-out, each character is two boxes, a body and a head, coded by side: red is their front, green their sides, black their back, and the cap on the head is their hair colour. Box cars are coded the same way: yellow bumper and white lights at the front, red lights at the back. Read who faces where from those colours, then replace every box with the real character, vehicle or prop described here, in full detail, and replace the grey set with the real location.";
 
 
+
+/** The same, for AI-built scenes: figures have limbs, and creatures or vehicles have shapes of their own. */
+export const SCENE_LEGEND =
+  "In the block-out, characters are plain jointed figures coded by side: red is their front, green their sides, black their back, and the cap on the head is their hair colour. Read who faces where from those colours, then replace every plain shape with the real character, creature, vehicle or prop described here, in full detail, and replace the plain set with the real location.";
 
 /** The extra per-shot lines every prompt style carries. */
 function shotExtras(s: SegmentData["shots"][number], baseLighting: string): string[] {
@@ -496,6 +511,7 @@ function shotExtras(s: SegmentData["shots"][number], baseLighting: string): stri
   if (s.look.lighting && s.look.lighting !== baseLighting) out.push(`Lighting for this shot: ${s.look.lighting}.`);
   if (s.look.grade) out.push(`Look: ${s.look.grade}.`);
   if (s.perspective) out.push(s.perspective);
+  for (const n of s.notes ?? []) out.push(`${n}.`);
   return out;
 }
 
@@ -506,11 +522,72 @@ export interface CompileOptions {
   video?: boolean;
   /** First-frame mode: only the block-out's first frame is sent; the words carry the rest. */
   frame?: boolean;
+  /** Words-only mode: nothing of the animatic is sent, so the words must carry all of it. */
+  words?: boolean;
+  /** The most characters the model takes (default: the usual limit of that prompt style). */
+  limit?: number;
 }
 
 /** What the model is told in first-frame mode. */
 export const FRAME_LINE =
   "The video starts exactly on the given first frame, a 3D block-out of this shot: keep its composition, camera, lens and where everyone stands, restyle the placeholder shapes into the characters and set described here, and animate everyone naturally as described.";
+
+const secs = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
+const span = (x: { at: number; end: number }) => `From ${secs(x.at)} to ${secs(x.end)} s:`;
+
+/** The usual limits when a prompt is pasted by hand. In the app the chosen model's own limit is used. */
+const STYLE_LIMIT = { kling: 2500, runway: 1000, minimax: 7000, seedance: 4000 } as const;
+
+export interface PromptPart {
+  text: string;
+  /** 0 is never dropped: actions, times and positions. */
+  rank: number;
+  /** A shorter way to say it, used before anything of rank 0 would be lost. */
+  brief?: string;
+}
+
+/** Everything that happens in a shot in time order: camera moves, actions, lines and sounds, each with its seconds. */
+function timeline(s: SegmentData["shots"][number], model: VideoModel): PromptPart[] {
+  const rows: (PromptPart & { at: number; order: number })[] = [
+    // MiniMax reads bracketed camera commands where they stand, so each goes beside its own moment.
+    ...(model === "minimax" ? s.moments.map((m) => ({ at: m.at, order: 0, rank: 0, text: s.moments.length > 1 ? `${m.tag} from ${secs(m.at)} to ${secs(m.end)} s.` : m.tag })) : []),
+    ...s.actions.map((a) => ({ at: a.at, order: 1, rank: 0, text: `${span(a)} ${a.who} — ${a.text}.`, brief: `${secs(a.at)}–${secs(a.end)}s ${a.who}: ${a.text.split(";")[0].replace(/[.\s]+$/, "")}.` })),
+    ...s.dialogue.map((l) => ({ at: l.at, order: 2, rank: 1, text: `${span(l)} ${l.who}${l.delivery ? ` (${l.delivery})` : ""} says "${l.text}"` })),
+    // Runway makes no sound.
+    ...(model === "runway" ? [] : s.sounds.map((x) => ({ at: x.at, order: 3, rank: 3, text: `Sound at ${secs(x.at)} s: ${x.text}.` }))),
+  ];
+  return rows.sort((a, b) => a.at - b.at || a.order - b.order);
+}
+
+const joined = (parts: PromptPart[]) => parts.map((p) => p.text.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+
+/**
+ * Make a prompt fit without ever cutting a sentence: first the least important sentences go, then the
+ * important ones are said shorter. `left` lists what did not fit.
+ */
+export function fitPrompt(parts: PromptPart[], limit: number): { text: string; left: string[] } {
+  let list = parts.filter((p) => p.text.trim()).map((p) => ({ ...p }));
+  const left: string[] = [];
+  for (let rank = 3; rank > 0 && joined(list).length > limit; rank--) {
+    for (let i = list.length - 1; i >= 0 && joined(list).length > limit; i--) {
+      if (list[i].rank !== rank) continue;
+      // Take sentences off the end of a part before giving it up.
+      const sentences = list[i].text.match(/[^.!?|]+(?:[.!?|]+["”]?|$)\s*/g) ?? [list[i].text];
+      while (sentences.length && joined(list).length > limit) {
+        left.unshift(sentences.pop()!.trim());
+        list[i].text = sentences.join("").replace(/[|\s]+$/, "");
+      }
+    }
+    list = list.filter((p) => p.text.trim());
+  }
+  for (const p of list) {
+    if (joined(list).length <= limit) break;
+    if (p.brief !== undefined) p.text = p.brief;
+  }
+  list = list.filter((p) => p.text.trim());
+  while (list.length > 1 && joined(list).length > limit) left.unshift(list.pop()!.text);
+  return { text: joined(list), left };
+}
 
 export function compilePrompt(project: Project, segment: RenderSegment, model: VideoModel, opts: CompileOptions = {}): string {
   const d = collectSegment(project, segment);
@@ -519,9 +596,9 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
   const cast = d.characters.map((c) => `${c.name}: ${c.look}`);
   const env = d.environment;
   const refs = opts.refs ?? segmentReferences(project, segment);
-  const video = opts.video ?? !!segment.previzUrl;
-  const blocks = (project.bodies ?? "blocks") === "blocks";
-  const refLines = opts.frame ? [FRAME_LINE, ...(blocks ? [BLOCK_LEGEND] : [])] : referenceLines(refs, video, d.shots.every((s) => s.detailed), blocks);
+  const video = !opts.words && (opts.video ?? !!segment.previzUrl);
+  const blocks = project.engine === "scenes" ? SCENE_LEGEND : (project.bodies ?? "blocks") === "blocks";
+  const refLines = opts.frame ? [FRAME_LINE, ...(blocks ? [typeof blocks === "string" ? blocks : BLOCK_LEGEND] : [])] : referenceLines(refs, video, d.shots.every((s) => s.detailed), blocks);
   const baseLighting = env?.lighting ?? "";
   const lightLine = d.shots[0]?.look.lighting ? `Lighting: ${d.shots[0].look.lighting}.` : "";
 
@@ -538,8 +615,8 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
       lines.push(`Shot ${i + 1} (${formatTime(s.from)}–${formatTime(s.to)}): ${s.camera}`);
       if (s.blocking.length) lines.push(`Blocking: ${s.blocking.join("; ")}.`);
       lines.push(...shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting));
-      if (s.actions.length) lines.push(`Action: ${s.actions.map((a) => `${a.who} — ${a.text}`).join(". ")}.`);
-      for (const dl of s.dialogue) lines.push(`${dl.who}${dl.delivery ? `, ${dl.delivery},` : ""} says: "${dl.text}"`);
+      for (const a of s.actions) lines.push(`${span(a)} ${a.who} — ${a.text}.`);
+      for (const dl of s.dialogue) lines.push(`${span(dl)} ${dl.who}${dl.delivery ? `, ${dl.delivery},` : ""} says: "${dl.text}"`);
       if (s.sounds.length) lines.push(`Sound: ${s.sounds.map((x) => x.text).join("; ")}.`);
     });
     if (d.ambience.length) lines.push(`\nAmbience: ${d.ambience.join("; ")}.`);
@@ -547,51 +624,27 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
     return lines.join("\n");
   }
 
-  if (model === "kling" || model === "runway") {
-    // Compact, visual-first; these models do not take dialogue/audio well.
-    const parts: string[] = [];
-    parts.push(`${aspect}, ${dur}s. ${project.style.prompt}`);
-    parts.push(...refLines);
-    if (env) parts.push(`${env.name}: ${env.description} ${lightLine}`.trim());
-    if (cast.length) parts.push(cast.join(". "));
+  if (model === "kling" || model === "runway" || model === "minimax" || model === "seedance") {
+    const look = d.shots[0]?.look.lighting ?? baseLighting;
+    const many = d.shots.length > 1;
+    // Lower numbers matter more: when a prompt is too long, whole sentences go, from the highest number down.
+    const parts: PromptPart[] = [
+      { rank: 0, text: `${aspect}, ${dur}s.` },
+      { rank: 2, text: project.style.prompt },
+      ...refLines.map((text, i) => ({ rank: i === 0 ? 0 : 1, text })),
+      ...(env ? [{ rank: 2, text: `Scene: ${env.name}. ${env.description} ${lightLine}`.trim() }] : []),
+      ...(cast.length ? [{ rank: 1, text: `Cast: ${cast.join(" | ").replace(/[.\s]+$/, "")}.` }] : []),
+    ];
     d.shots.forEach((s, i) => {
-      const acts = s.actions.map((a) => `${a.who} ${lowerFirst(a.text.split(";")[0])}`).join("; ");
-      parts.push(`${d.shots.length > 1 ? `Shot ${i + 1}: ` : ""}${s.camera} ${shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting).join(" ")} ${acts ? `${acts}.` : ""} ${s.dialogue.length ? `Characters talk animatedly (${s.dialogue.length} line${s.dialogue.length > 1 ? "s" : ""}).` : ""}`.replace(/\s+/g, " ").trim());
+      if (many) parts.push({ rank: 0, text: `${i && model === "seedance" ? "[cut] " : ""}Shot ${i + 1}, ${secs(s.from)} to ${secs(s.to)} s:` });
+      parts.push({ rank: 1, text: s.camera });
+      if (s.blocking.length) parts.push({ rank: 0, text: `Blocking: ${s.blocking.join("; ")}.` });
+      if (s.movement.length) parts.push({ rank: 0, text: `Movement: ${s.movement.join(". ")}.`, brief: "" });
+      for (const text of shotExtras({ ...s, movement: [] }, look)) parts.push({ rank: 3, text });
+      parts.push(...timeline(s, model));
     });
-    parts.push(AVOID);
-    const text = parts.join("\n");
-    return model === "kling" ? text.slice(0, 2500) : text.slice(0, 1000);
-  }
-
-  if (model === "minimax") {
-    // MiniMax (Hailuo) reads bracketed camera commands inline with the description.
-    const parts: string[] = [`${project.style.prompt} ${aspect}, ${dur}s.`];
-    parts.push(...refLines);
-    if (env) parts.push(`${env.name}: ${env.description} ${lightLine}`.trim());
-    if (cast.length) parts.push(cast.join(" | "));
-    d.shots.forEach((s) => {
-      const tag = s.tags;
-      const acts = s.actions.map((a) => `${a.who} ${lowerFirst(a.text.split("; path:")[0])}`).join("; ");
-      const lines = s.dialogue.map((x) => `${x.who} (${x.delivery}) says "${x.text}"`).join(" ");
-      const extra = [s.blocking.length ? `Blocking: ${s.blocking.join("; ")}.` : "", ...shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting)].filter(Boolean).join(" ");
-      parts.push(`${tag} ${s.camera} ${extra} ${acts}. ${lines}`.replace(/\s+/g, " ").trim());
-    });
-    parts.push(AVOID);
-    return parts.join("\n");
-  }
-
-  if (model === "seedance") {
-    const parts: string[] = [`${project.style.prompt} ${aspect}, ${dur}s.`];
-    parts.push(...refLines);
-    if (env) parts.push(`Scene: ${env.name}. ${env.description} ${lightLine}`.trim());
-    if (cast.length) parts.push(`Cast: ${cast.join(" | ")}`);
-    parts.push(
-      d.shots
-        .map((s) => `${s.camera} ${shotExtras(s, d.shots[0]?.look.lighting ?? baseLighting).join(" ")} ${s.actions.map((a) => `${a.who} — ${a.text}`).join(". ")} ${s.dialogue.map((x) => `${x.who}: "${x.text}"`).join(" ")}`.replace(/\s+/g, " ").trim())
-        .join(" [cut] "),
-    );
-    parts.push(AVOID);
-    return parts.join("\n");
+    parts.push({ rank: 1, text: AVOID });
+    return fitPrompt(parts, opts.limit ?? STYLE_LIMIT[model]).text;
   }
 
   // Generic: fully structured, every field labelled.

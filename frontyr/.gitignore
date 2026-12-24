@@ -19,6 +19,8 @@
 
 # production
 /build
+# built by `npm run scene`
+/public/scene/worker.js
 
 # misc
 .DS_Store

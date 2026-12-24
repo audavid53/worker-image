@@ -384,6 +384,25 @@ export function cameraTags(shot: ShotLike, from = shot.start, to = shot.end, tra
   return `[${[...new Set(tags)].join(",")}]`;
 }
 
+/** The same commands, each at its own moment: a one-take needs every move beside what happens then. */
+export function cameraMoments(shot: ShotLike, from = shot.start, to = shot.end, travels = true): { at: number; end: number; tag: string }[] {
+  const keys = sortedKeys(shot.params);
+  const dur = Math.max(0.01, shot.end - shot.start);
+  const cuts = [from, ...keys.map((k) => shot.start + k.at * dur).filter((t) => t > from + 0.05 && t < to - 0.05), to];
+  const out: { at: number; end: number; tag: string }[] = [];
+  for (let i = 1; i < cuts.length; i++) {
+    const [a, b] = [cuts[i - 1], cuts[i]];
+    // Moves are attributed to the keys that end inside a window, so ask just past its end, and only for the key that ends it.
+    const part = keys.filter((k) => shot.start + k.at * dur <= b + 0.05).slice(-2);
+    const lands = part.length === 2 && Math.abs(shot.start + part[1].at * dur - b) < 0.06;
+    const tag = cameraTags({ ...shot, params: { ...shot.params, keys: lands ? part : keys.length ? [part.at(-1) ?? keys[0]] : [] } }, from, to + 1, travels);
+    const last = out.at(-1);
+    if (last?.tag === tag) last.end = b;
+    else out.push({ at: a, end: b, tag });
+  }
+  return out;
+}
+
 /** A short label for a shot clip: "Back · Medium" or "Oner · 6 keys". */
 export function shotLabel(params: CameraParams): string {
   const keys = sortedKeys(params);

@@ -79,3 +79,83 @@ export const PATH_INSTRUCTIONS = `${DIRECTOR_CORE}
 
 Plan a movement PATH for one subject in a 3D block-out (metres, Y up, floor y=0; camera default looks from +z to -z).
 Return 1–8 XZ waypoints the subject passes through (not including its start point), ending where the action leaves it. Avoid walking through objects (use their position and size), stay inside the set, and keep curves natural. If an image is attached it is a top-down view of the set: use it to avoid obstacles. Also return the facing (degrees, 0 = +z) at the end, or null to keep the direction of travel.`;
+
+export const EDUCATIONAL_INSTRUCTIONS = `This is an EDUCATIONAL film. It starts from a learning goal and has exactly these five beats, in this order: Question, Explanation, Worked example, Common mistake, Recap.
+- One presenter (add a second character only if the idea needs one) in one or two simple places that help show the idea.
+- The voiceover carries the lesson and sets the timing: write it as dialogue by the presenter, plain words, one idea per sentence, about 2.5 words per second.
+- The action says what is SHOWN while it is said: an object, a change, a comparison. Each key term gets one on-screen drawing or label, once: name it in the action ("a label reads 'left atrium' beside the upper chamber").
+- Facts, numbers and formulas must be correct. If you are not sure of one, leave it out.
+- The worked example uses real values. The common mistake shows the wrong idea, then why it fails. The recap answers the opening question in one sentence.`;
+
+export const BREAKDOWN_INSTRUCTIONS = `${DIRECTOR_CORE}
+
+You are the DIRECTOR. Break the approved script into directed beats: each beat is ONE action seen in ONE continuous stretch of camera. A reader must be able to picture it without asking anything.
+- Split each scene wherever the action, the subject or the camera should change. Most beats last 1.5 to 6 seconds. Spoken lines need about 0.4 seconds a word: give the beat time to say them.
+- Cover the whole script in order. Every spoken line appears once, word for word, in the beat it is said in. The beats of a script beat add up to about its own length.
+- Fill in EVERY field in plain, exact words. Use your own wording: there is no list of motions, poses or shots to choose from. A six-armed creature, a board that becomes armour or a run up a giant's arm are all fine.
+- Be physical: "lands on her right shoulder, rolls once, rises to one knee", never "reacts". Give paths in metres, including heights for jumps, climbs and falls. Say how weight shifts, what is anticipated and what follows through.
+- Screen positions are from the viewer's side: left, centre, right, upper, lower, off-screen left. Keep the direction of travel consistent across cuts unless the plan is to break it.
+- Camera: say how much of the subject is in frame, from which side of them, how high, on what lens, how it moves and who it follows. Move it for a reason.
+- Cut on action or on a look. Say what must match across the cut: position, direction, pose, a prop in a hand.
+- "assumed": the script leaves much unsaid. Fill it in, and list the field names you guessed so the user can check them.`;
+
+export const WORLD_INSTRUCTIONS = `${DIRECTOR_CORE}
+
+Write the WORLD of this film as text cards: one style, one sheet per character, one card per environment. Pictures are generated from these cards and the animatic is built from them, so be concrete and measurable.
+- Style: name, look, 4 to 6 hex colours, lighting, lens feel, references (describe, never name copyrighted works), and one dense style prompt that opens every video prompt.
+- Characters: the same person must be recognisable from the front, side and back. Name colours, materials and proportions. Give the height in metres.
+- Environments: describe the layout in words with distances, as if giving directions to someone who has never been there. Leave open floor where the action happens.
+Use the exact ids you are given as keys.`;
+
+/** What scene code can use. Kept next to scene-runtime/kit.ts and worker.ts: change them together. */
+const SCENE_CONTRACT = `You write THREE.JS SCENE CODE for one beat of an animatic: a simple 3D block-out that shows a video model (and the director) the staging, movement, timing and camera. Clear beats pretty.
+
+THE CODE is the body of a function. It runs in a sealed worker: no DOM, network, timers, Date, imports, textures from files or fonts. These names are given:
+- THREE (three.js r187 core), scene, camera (a PerspectiveCamera you drive), lights {sun, sky}, solids (the set's solid boxes)
+- seconds (the beat's length), aspect (width / height), rand() (seeded random)
+- cast: [{id, name, height, build, color, kind, looks}]
+- start: {id: {p:[x,y,z], ry}} where each subject stood on the last frame of the beat before (empty when nothing carries over). When a subject is in it, begin there.
+- lines: [{who, text, start, end}] the spoken lines, in seconds
+- cue(id, {track, who, label, start, end}) names one thing that happens and returns {start, end, u(t), on(t)}; u goes 0→1. track is "action", "effects", "transition", "sound" or "2d". Animate from the returned object, never from the numbers you passed: the director can move a cue.
+- slider(id, label, min, max, value) returns a number the director can change. Give 2 to 4 useful ones (jump height, swerve sharpness, camera distance).
+- kit: helpers you may use or ignore
+  kit.box(size[3], color, {at, ry, rot, solid, name, parent, opacity, glow}), kit.ball(r, color, o), kit.cylinder(r, h, color, o), kit.cone(r, h, color, o), kit.floor(w, d, color). Rotations in degrees.
+  kit.person({height, build, color}) → a jointed block figure (origin between the feet, faces +z). kit.pose(p, {hips, chest, neck, shoulderL, shoulderR, elbowL, elbowR, hipL, hipR, kneeL, kneeR: [x,y,z] degrees, drop}) sets every joint: +x bends the spine forward, −x swings an arm or leg forward, elbows bend with −x, knees with +x, drop lowers the hips (share of height). p.hands.L / p.hands.R hold props (use .add). kit.mix(poseA, poseB, u) blends. kit.stride(pose, metresTravelled, height, amount) adds steps that match the ground. kit.ground(object, y) stands it on a height whatever its pose.
+  kit.path([[x,y,z], …]) → {length, at(u) Vector3, heading(u) degrees}. kit.place(object, position, ryDegrees).
+  kit.frame(camera, {on: point, height: metres of the subject, fill: share of the frame height, screen: [x, y] −1…1, azimuth: degrees around it (0 = from +z, 90 = from +x), elevation, lens: mm, roll}) and kit.aim(camera, {from, to, lens, roll}).
+  kit.burst({count, color, from, speed, size, life, rand}) → {at(secondsSinceStart)}. kit.coded() → box materials with the facing code. kit.ease {linear, in, out, inOut, back}, kit.lerp, kit.clamp, kit.seg(t, a, b), kit.radians.
+RETURN { subjects: { id: object3D, … }, update(t) }. subjects must contain every character id you are told to name, plus any prop or creature that matters.
+
+THE RULES
+1. Time controls everything. update(t) sets every position, joint and the camera from t alone (0…seconds). The same t always gives the same picture, in any order. Never add up between frames.
+2. Subjects have names: put each in subjects under its id.
+3. The camera is the given camera object. Set it in every update.
+4. Metres and seconds. Y is up and the floor is y = 0. A person is about 1.7 m.
+5. This beat only. Start from "start" and end where the plan says.
+6. Expose controls with slider(), and name what happens with cue().
+
+DIRECTING
+- Every character shows its facing by colour: front red (kit.colors.front), sides green, back black. kit.person already does. Any body you build yourself (creature, robot, vehicle) must do the same on its main volumes.
+- Build what the kit cannot: extra limbs, wings, vehicles, transformations, ropes, splashes. Use groups for joints. Keep under 60 000 triangles.
+- Movement has anticipation, acceleration, weight and settle. Feet do not slide: use kit.stride with the distance travelled. A jump leaves the ground, arcs and lands with bent knees.
+- Frame for the plan's words: a full body is fill 0.6 to 0.9, waist up about 1.5, a face about 3. Check width on tall frames: visible width = visible height × aspect.
+- The lead stays visible. Nothing stands between the camera and them, the camera is never inside a body, wall or prop, and never closer than 0.6 m to anything.
+- A cut inside the beat is one update that switches camera set-ups at a time: also declare it with cue(track "transition").
+- Return code only: no imports, no exports, no markdown.`;
+
+export const SCENE_INSTRUCTIONS = SCENE_CONTRACT;
+
+export const SET_INSTRUCTIONS = `You write THREE.JS SET CODE: the simple, shared version of one place in an animatic. Every scene set there reuses it, so it must hold still and stay plain.
+The code is the body of a function with these names: THREE, scene, world (a Group: add everything to it, kit does), lights {sun, sky}, kit. It runs in a sealed worker: no DOM, network, timers, imports or textures.
+kit.floor(w, d, color); kit.box(size[3], color, {at, ry, rot, solid, name, opacity, glow}); kit.ball(r, color, o); kit.cylinder(r, h, color, o); kit.cone(r, h, color, o). Rotations in degrees. Metres, Y up, floor at y = 0.
+- Follow the layout text and the pictures: big shapes first, then the landmarks, at the right heights and distances. 8 to 40 objects. The main camera side is +z; the back of the set is −z.
+- Put {solid: true, name} on everything a person could walk into, so collisions can be measured.
+- Muted, light colours: greys and soft tints of the real ones. Never strong red, green or black, because those mark which way characters face.
+- Leave the open floor described in the layout clear, at least 5 × 5 m around the origin.
+- Set scene.background to a plain sky or wall colour and adjust the lights for the time of day, bright enough to read.
+Return nothing. Code only, no markdown.`;
+
+export const SCENE_REVIEW_INSTRUCTIONS = `You review one beat of a 3D block-out animatic against the director's plan. You are given frames across the beat with their times, a view from above with everyone's trail (the camera's is red), measurements from the running scene, and the plan.
+The figures are deliberately plain blocks: red front, green sides, black back. Do not ask for detail, faces, textures or lighting polish.
+Judge only what the plan asks for: the action and its order, start and end poses, where people are in frame and which way they face, shot size, angle and height, camera movement, contact with objects, effects. Trust the measurements for speed, timing and position; stills hide jerky movement.
+Be strict and specific. Something you cannot see is missed. Say when and what you see instead. Do not list a thing as passed because the plan says so.`;

@@ -58,7 +58,8 @@ export function ScriptPhase({ project }: { project: Project }) {
       const duration = Math.max(0, ...project.script.flatMap((b) => b.scenes.flatMap((s) => s.blocks.map((x) => x.end))));
       const r = await api<{ offline: boolean; data: Pick<Project, "title" | "story" | "outline" | "script" | "characters" | "environments"> }>("/api/ai/script", {
         idea: project.idea,
-        type: project.type === "skit" ? "skit" : "story",
+        type: project.type === "skit" || project.type === "educational" ? project.type : "story",
+        goal: project.goal,
         aspect: project.aspect,
         seconds: Math.max(15, Math.min(180, Math.round(duration) || 30)),
         notes: `${notes}\n\nCurrent beats for reference:\n${project.script.map((b) => `${b.title}: ${b.summary}`).join("\n")}`,
@@ -68,6 +69,10 @@ export function ScriptPhase({ project }: { project: Project }) {
         Object.assign(d, r.data);
         d.timeline = { duration: 0, beats: [], tracks: [], clips: [] };
         d.approved = {};
+        if (d.engine === "scenes") {
+          d.directed = [];
+          d.directedFrom = {};
+        }
       });
       setRewrite(false);
       setNotes("");
@@ -337,7 +342,7 @@ function BlockEditor({ project, editing, onClose }: { project: Project; editing:
         scene.blocks.push({ ...draft, start, end: start + dur });
       }
     });
-    if (project.timeline.clips.length) toast("Script updated. The directed timeline keeps your edits — add the new moment there too.");
+    if (project.engine !== "scenes" && project.timeline.clips.length) toast("Script updated. The directed timeline keeps your edits — add the new moment there too.");
     onClose();
   };
   const remove = () => {

@@ -5,6 +5,7 @@ import { emptyHistory, record, redo, restore, undo, type History } from "./histo
 import { idbStorage } from "./idb";
 import type { Project } from "./types";
 import { migrateProject } from "./migrate";
+import { timelineFromScenes } from "./scene/timeline";
 import { useVersions } from "./versions";
 
 interface ProjectsState {
@@ -47,6 +48,8 @@ export const useProjects = create<ProjectsState>()(
           if (!cur) return;
           const draft = structuredClone(cur);
           fn(draft);
+          // With AI-built scenes the timeline is worked out from the beats, never edited.
+          if (draft.engine === "scenes") draft.timeline = timelineFromScenes(draft);
           set((s) => ({
             projects: { ...s.projects, [id]: stamp(draft) },
             ...(opts?.track === false ? {} : { history: { ...s.history, [id]: record(s.history[id] ?? emptyHistory(), cur, Date.now()) } }),

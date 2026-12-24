@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/chip";
-import { Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { useProjects } from "@/lib/store";
@@ -29,9 +29,11 @@ export function NewProject() {
   const params = useSearchParams();
   const router = useRouter();
   const put = useProjects((s) => s.put);
-  const [type, setType] = useState<VideoType>((params.get("type") as VideoType) === "skit" ? "skit" : "story");
+  const [type, setType] = useState<VideoType>(TYPES.find((t) => t.id === params.get("type"))?.id ?? "story");
   const [aspect, setAspect] = useState<Aspect>((ASPECTS.find((a) => a.id === params.get("aspect"))?.id ?? "9:16") as Aspect);
   const [seconds, setSeconds] = useState(30);
+  const [goal, setGoal] = useState("");
+  const lesson = type === "educational";
   // The idea typed on the home page, until it is edited here.
   const carried = useSyncExternalStore(noStore, readIdea, () => "");
   const [typed, setIdea] = useState<string | null>(null);
@@ -42,7 +44,7 @@ export function NewProject() {
     if (idea.trim().length < 8) return toast("Tell us a little more about your idea.", "error");
     setBusy(true);
     try {
-      const r = await api<ScriptResponse>("/api/ai/script", { idea, type, aspect, seconds });
+      const r = await api<ScriptResponse>("/api/ai/script", { idea, type, aspect, seconds, goal: lesson && goal.trim() ? goal.trim() : undefined });
       const now = new Date().toISOString();
       const project: Project = {
         id: uid("p"),
@@ -64,6 +66,9 @@ export function NewProject() {
         timeline: { duration: 0, beats: [], tracks: [], clips: [] },
         render: { chunk: 10, model: "generic", segments: [] },
         overlays: [],
+        engine: "scenes",
+        goal: lesson && goal.trim() ? goal.trim() : undefined,
+        directed: [],
       };
       put(project);
       clearIdea();
@@ -111,6 +116,13 @@ export function NewProject() {
         <Row label="Type">
           <Segmented value={type} onChange={setType} options={TYPES.map((t) => ({ value: t.id as VideoType, label: t.label }))} />
         </Row>
+        {lesson ? (
+          <label className="block">
+            <span className="text-sm font-bold">Learning goal</span>
+            <Input value={goal} onChange={(e) => setGoal(e.target.value)} maxLength={500} placeholder="Explain how blood moves through the heart" className="mt-1" />
+            <span className="mt-1 block text-xs text-muted-foreground">What the viewer can do afterwards. The film asks a question, explains, works an example, shows a common mistake and recaps.</span>
+          </label>
+        ) : null}
         <Row label="Shape">
           <Segmented value={aspect} onChange={setAspect} options={ASPECTS.map((a) => ({ value: a.id, label: a.label }))} />
         </Row>

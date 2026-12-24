@@ -4,6 +4,7 @@
 // play on top. Everything the recorder needs is in this container.
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SceneView } from "../timeline/scene-view";
+import { SceneCanvas } from "../direct/scene-canvas";
 import { FitFrame } from "../fit-frame";
 import { useEditor } from "@/lib/editor-store";
 import { aspectRatio } from "@/lib/scene-state";
@@ -108,7 +109,7 @@ export const SequencePlayer = forwardRef<HTMLDivElement, { project: Project; seg
   return (
     <div ref={ref} className="absolute inset-0">
       <FitFrame aspect={aspectRatio(project)} className="relative overflow-hidden rounded-[18px]">
-        <SceneView project={project} mode="shot" onSelectSubject={() => {}} />
+        {project.engine === "scenes" ? <SceneCanvas project={project} /> : <SceneView project={project} mode="shot" onSelectSubject={() => {}} />}
         {showVideo && seg ? <SegmentVideo key={seg.id} seg={seg} /> : null}
         {forcePreviz || project.overlaysHidden ? null : <OverlayLayer overlays={project.overlays} t={t} selectedId={selectedOverlay} onMove={onMoveOverlay} />}
         <span className={cn("pointer-events-none absolute right-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-bold text-white shadow", showVideo ? "bg-brand-700" : "bg-black/60")}>{showVideo ? "Generated" : "Animatic"}</span>

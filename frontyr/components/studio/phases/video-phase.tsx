@@ -39,6 +39,7 @@ import { toast } from "@/components/ui/toast";
 import { api, uploadFile } from "@/lib/api";
 import { shotLabel } from "@/lib/camera";
 import { buildSegments, collectSegment, compilePrompt, previzKey, segmentReferences, shotsInRange, type PromptRef } from "@/lib/render";
+import { beatSpans } from "@/lib/directed";
 import { newOverlay, TEXT_STYLES } from "@/lib/overlay";
 import { promptPack } from "@/lib/prompt-pack";
 import { aspectRatio } from "@/lib/scene-state";
@@ -46,7 +47,7 @@ import { useProjects } from "@/lib/store";
 import { useEditor } from "@/lib/editor-store";
 import { useCredits } from "@/lib/use-credits";
 import { VIDEO_MODELS, type MusicClip, type OverlayClip, type Project, type RenderSegment, type TextItem, type VideoJob } from "@/lib/types";
-import { clipSeconds, MAX_CLIP_SECONDS, perSecond, supports, VIDEO_OPTIONS, videoOption, type VideoMode, type VideoOptionId } from "@/lib/video-options";
+import { clipSeconds, MAX_CLIP_SECONDS, perSecond, promptLimit, supports, VIDEO_OPTIONS, videoOption, type VideoMode, type VideoOptionId } from "@/lib/video-options";
 import { cn, formatTime, uid } from "@/lib/utils";
 import { HistoryControls } from "../history-controls";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
@@ -122,8 +123,9 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
   const genModel: VideoOptionId = offered.includes(stored) ? stored : offered[0];
   const genInfo = VIDEO_OPTIONS[genModel];
   // First-frame mode only where the option offers it (options without a video input always start from a frame).
-  const canChooseMode = !!genInfo.video && supports(genModel, "frame");
-  const videoMode: VideoMode = canChooseMode && project.render.videoMode === "frame" ? "frame" : "reference";
+  const modes = genInfo.video ? (["reference", "frame", "words"] as const).filter((m) => supports(genModel, m)) : (["reference"] as const);
+  const canChooseMode = modes.length > 1;
+  const videoMode: VideoMode = modes.find((m) => m === project.render.videoMode) ?? "reference";
   const pending = (s?: RenderSegment) => s?.job?.status === "running" || s?.job?.status === "queued";
 
   const segments = useMemo(() => buildSegments(project, chunk, project.render.segments), [project, chunk]);
@@ -281,7 +283,12 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
   const generate = async (target: RenderSegment): Promise<boolean> => {
     let s = target;
     // The animatic is filmed when it is needed: the first time, and again after it was changed.
-    if (!isCaptured(s)) {
+    const words = videoMode === "words";
+    if (!words && project.engine === "scenes" && beatSpans(project).some((b) => !b.beat.scene && b.start < s.end - 0.01 && b.end > s.start + 0.01)) {
+      toast("A beat in this sequence has no scene yet. Build it in Direct, or generate from words only.", "error");
+      return false;
+    }
+    if (!words && !isCaptured(s)) {
       const shot = await capturePreviz(s);
       if (!shot) return false;
       s = { ...s, ...shot };
@@ -291,10 +298,10 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
       // Providers fetch only uploaded media. The previz frame leads the pictures when the model can't take the previz video.
       const uploaded = (u?: string) => !!u && u.startsWith("/media/");
       const frameMode = videoMode === "frame";
-      if (!uploaded(s.frameUrl) || !uploaded(s.previzUrl)) throw new Error("The animatic could not be uploaded, so nothing was sent and no credits were used. Check that storage is set up.");
-      const sendVideo = !frameMode && !!genInfo.video;
+      if (!words && (!uploaded(s.frameUrl) || !uploaded(s.previzUrl))) throw new Error("The animatic could not be uploaded, so nothing was sent and no credits were used. Check that storage is set up.");
+      const sendVideo = !words && !frameMode && !!genInfo.video;
       // The prompt names the pictures in the order they are sent, so build that list once.
-      const frame: PromptRef[] = !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: s.frameUrl!, kind: "frame" }] : [];
+      const frame: PromptRef[] = !words && !sendVideo && uploaded(s.frameUrl) ? [{ label: "Previz frame", url: s.frameUrl!, kind: "frame" }] : [];
       const sent = frameMode ? frame : [...frame, ...(await adoptBundled(references(s))).filter((r) => uploaded(r.url))].filter((r, i, arr) => arr.findIndex((x) => x.url === r.url) === i).slice(0, genInfo.images);
       const r = await api<{ job: VideoJob }>("/api/video/generate", {
         projectId: project.id,
@@ -302,7 +309,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
         option: genModel,
         seconds: clipSeconds(s.end - s.start),
         aspect: project.aspect,
-        prompt: compilePrompt(latest(), s, genInfo.prompt, { refs: sent, video: sendVideo, frame: frameMode }),
+        prompt: compilePrompt(latest(), s, genInfo.prompt, { refs: sent, video: sendVideo, frame: frameMode, words, limit: promptLimit(genInfo.family) - 24 * genInfo.images - 100 }),
         mode: videoMode,
         previzUrl: sendVideo ? s.previzUrl : undefined,
         referenceImageUrls: sent.map((r) => r.url),
@@ -595,7 +602,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
                     <button key={id} onClick={() => update(project.id, (d) => void (d.render.genModel = id))} aria-pressed={on} className={cn("w-[150px] shrink-0 snap-start rounded-[18px] p-3 text-left transition", on ? "bg-brand-100 text-brand-900 ring-2 ring-brand-500" : "bg-muted")}>
                       <span className="block text-[14px] font-extrabold leading-tight">{m.label}</span>
                       <span className="mt-0.5 block text-[11px]">
-                        {m.resolution} · {costOf(id, videoMode === "frame" && supports(id, "frame") ? "frame" : "reference")} credits
+                        {m.resolution} · {costOf(id, supports(id, videoMode) ? videoMode : "reference")} credits
                       </span>
                     </button>
                   );
@@ -607,13 +614,12 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
                   <Segmented
                     value={videoMode}
                     onChange={(v) => update(project.id, (d) => void (d.render.videoMode = v))}
-                    options={[
-                      { value: "reference", label: `Whole animatic · ${costOf(genModel, "reference")}` },
-                      { value: "frame", label: `First frame only · ${costOf(genModel, "frame")}` },
-                    ]}
+                    options={modes.map((m) => ({ value: m as VideoMode, label: `${{ reference: "Animatic", frame: "First frame", words: "Words only" }[m]} · ${costOf(genModel, m)}` }))}
                   />
                   <p className="text-[11px] leading-snug text-muted-foreground">
-                    {videoMode === "frame"
+                    {videoMode === "words"
+                      ? "Nothing of the animatic is sent. The prompt describes every action, time, position and camera move, and your pictures give the look. The model has the most freedom."
+                      : videoMode === "frame"
                       ? "Half the credits: the model starts on the animatic's first frame and follows the written blocking and acting. Best for single-shot clips."
                       : "The model follows the animatic's motion, cuts and timing, and takes the look from your pictures."}
                   </p>
@@ -623,12 +629,12 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
                 <div className="space-y-1.5">
                   <p className="text-xs font-bold text-muted-foreground">Sent with the prompt</p>
                   <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
-                    <Attachment label="Animatic" url={seg.frameUrl} hint={isCaptured(seg) ? "ready" : "filmed when you generate"} icon={<Record weight="fill" className="size-5" />} />
+                    {videoMode === "words" ? null : <Attachment label="Animatic" url={seg.frameUrl} hint={isCaptured(seg) ? "ready" : "filmed when you generate"} icon={<Record weight="fill" className="size-5" />} />}
                     {(videoMode === "frame" ? [] : references(seg)).map((r) => (
                       <Attachment key={r.label} label={r.label} url={r.url} hint="picture" icon={<ImageIcon weight="fill" className="size-5" />} />
                     ))}
                   </div>
-                  <p className="text-xs text-muted-foreground">Shots: {shotsInRange(project, seg.start, seg.end).map((sh) => `${sh.shotId} ${shotLabel(sh.params)}`).join(", ")}</p>
+                  <p className="text-xs text-muted-foreground">Shots: {shotsInRange(project, seg.start, seg.end).map((sh) => `${sh.shotId} ${project.engine === "scenes" ? sh.label : shotLabel(sh.params)}`).join(", ")}</p>
                 </div>
               ) : (
                 <p className="text-xs leading-relaxed text-muted-foreground">Frontyr films the animatic for each sequence, then sends it with its prompt and your pictures. Filming runs in real time, so keep this screen open. Titles are never sent.</p>
@@ -706,8 +712,8 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
                   </Chip>
                 ))}
               </div>
-              <pre className="max-h-[30dvh] overflow-auto whitespace-pre-wrap rounded-2xl bg-[#16210c] p-3 font-mono text-[11px] leading-relaxed text-brand-50">{compilePrompt(project, seg, model)}</pre>
-              <Button variant="secondary" className="w-full" onClick={() => navigator.clipboard.writeText(compilePrompt(project, seg, model)).then(() => toast("Prompt copied", "success"))}>
+              <pre className="max-h-[30dvh] overflow-auto whitespace-pre-wrap rounded-2xl bg-[#16210c] p-3 font-mono text-[11px] leading-relaxed text-brand-50">{compilePrompt(project, seg, model, { words: videoMode === "words" })}</pre>
+              <Button variant="secondary" className="w-full" onClick={() => navigator.clipboard.writeText(compilePrompt(project, seg, model, { words: videoMode === "words" })).then(() => toast("Prompt copied", "success"))}>
                 <Copy weight="fill" /> Copy prompt
               </Button>
               <form

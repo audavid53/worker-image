@@ -1,9 +1,11 @@
 // Map AI outputs onto the project model (pure; used by API routes and tests).
+import { FIELD_PATHS, layLines, setField } from "@/lib/directed";
 import { buildTimeline, TRACK_COLORS } from "@/lib/build-timeline";
 import { shotLabel } from "@/lib/camera";
 import { BEAT_COLORS, CHARACTER_COLORS } from "@/lib/samples";
-import type { ActionClip, Character, Environment, Project, SceneObject, ScriptBeat, ShotClip, SoundClip, Timeline } from "@/lib/types";
-import type { CastAI, EnvironmentAI, ScriptAI, TimelineAI } from "./schemas";
+import type { ActionClip, Character, DirectedBeat, Environment, Project, SceneObject, ScriptBeat, ShotClip, SoundClip, Timeline } from "@/lib/types";
+import { uid } from "@/lib/utils";
+import type { BreakdownAI, CastAI, EnvironmentAI, ScriptAI, TimelineAI, WorldAI } from "./schemas";
 
 const slug = (s: string) =>
   s
@@ -221,4 +223,51 @@ export function mapTimeline(ai: TimelineAI, project: Pick<Project, "script" | "c
     .sort((a, b) => a.start - b.start)
     .forEach((s) => (s.shotId = `S${String(++shotNo).padStart(2, "0")}`));
   return base;
+}
+
+/** The director's breakdown onto the project: unknown ids are dropped, and every spoken line gets time to be said. */
+export function mapBreakdown(ai: BreakdownAI, p: Pick<Project, "script" | "characters" | "environments">, ids: string[]): DirectedBeat[] {
+  const person = (k: string) => p.characters.find((c) => c.id === k || c.name.toLowerCase() === k.toLowerCase())?.id;
+  const out: DirectedBeat[] = [];
+  for (const b of ai.beats) {
+    const src = p.script.find((s) => s.id === b.scriptBeat);
+    if (!src || !ids.includes(src.id)) continue;
+    const lines = b.lines.flatMap((l) => (person(l.who) && l.text.trim() ? [{ who: person(l.who)!, text: l.text.trim(), delivery: l.delivery }] : []));
+    const laid = layLines(lines, Math.min(12, Math.max(0.8, r2(b.seconds) || 3)));
+    const { scriptBeat, environment, who, seconds, lines: _lines, assumed, ...text } = b;
+    void [scriptBeat, seconds, _lines];
+    const beat: DirectedBeat = {
+      ...text,
+      id: uid("db"),
+      scriptBeatId: src.id,
+      environmentId: p.environments.some((e) => e.id === environment) ? environment : (src.scenes[0]?.environmentId ?? ""),
+      who: [...new Set([...who.map(person), ...lines.map((l) => l.who)])].filter((x): x is string => !!x),
+      seconds: laid.seconds,
+      lines: laid.lines,
+      assumed: [],
+      status: "draft",
+    };
+    // Normalise the text once, then record what was guessed (setField clears it).
+    for (const f of FIELD_PATHS) setField(beat, f, String(f.split(".").reduce((o: unknown, k) => (o as Record<string, unknown>)?.[k], b) ?? "").trim());
+    beat.assumed = assumed.filter((f) => FIELD_PATHS.includes(f));
+    out.push(beat);
+  }
+  // A script beat with nothing directed would silently drop out of the film.
+  return out;
+}
+
+export function mapWorld(ai: WorldAI, p: Pick<Project, "style" | "characters" | "environments">): Pick<Project, "style" | "characters" | "environments"> {
+  const find = <T extends { key: string }>(list: T[], id: string, name: string) => list.find((x) => x.key === id || x.key.toLowerCase() === name.toLowerCase());
+  return {
+    style: { ...p.style, ...ai.style, palette: ai.style.palette.map((x, i) => hex(x, CHARACTER_COLORS[i % CHARACTER_COLORS.length])) },
+    characters: p.characters.map((c) => {
+      const a = find(ai.characters, c.id, c.name);
+      if (!a) return c;
+      return { ...c, appearance: a.appearance, clothes: a.clothes, personality: a.personality, moves: a.moves, carries: a.carries, voice: a.voice, prompt: a.prompt, blockout: { ...c.blockout, height: Math.min(30, Math.max(0.1, a.height || c.blockout.height)), build: a.build, color: hex(a.color, c.blockout.color) } };
+    }),
+    environments: p.environments.map((e) => {
+      const a = find(ai.environments, e.id, e.name);
+      return a ? { ...e, description: a.description, layout: a.layout, landmarks: a.landmarks, timeOfDay: a.timeOfDay, mood: a.mood, lighting: a.lighting, prompt: a.prompt } : e;
+    }),
+  };
 }
