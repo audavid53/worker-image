@@ -195,7 +195,7 @@ export const BreakdownAI = z.object({
       cut: z.object({ reason: Words("why it cuts here, into this beat"), transition: z.string(), mustMatch: Words("what must match across the cut") }),
       surroundings: Words("contact with objects, light, effects"),
       sound: Words("sound effects, music cue or silence; not the spoken lines"),
-      overlay: Words("label, drawing or diagram to put on top and what it is pinned to; empty if none"),
+      overlay: Words('what the app draws on top: the exact words to show in double quotes, then "title", "caption" or "label", then the name of the character it is pinned to if any, such as "Fulcrum" label pinned to Ada. Lessons need one for each key term, the first time it is said. Empty if none'),
       lines: z.array(z.object({ who: z.string(), text: z.string(), delivery: z.string() })).describe("the script's spoken lines in this beat, word for word"),
       assumed: z.array(z.string()).describe("names of the fields you had to guess because the script does not say, such as 'camera.lens' or 'surroundings'"),
     }),

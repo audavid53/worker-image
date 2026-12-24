@@ -1,4 +1,5 @@
 // Map AI outputs onto the project model (pure; used by API routes and tests).
+import { planLabel } from "../overlay";
 import { FIELD_PATHS, layLines, setField } from "@/lib/directed";
 import { buildTimeline, TRACK_COLORS } from "@/lib/build-timeline";
 import { shotLabel } from "@/lib/camera";
@@ -249,6 +250,7 @@ export function mapBreakdown(ai: BreakdownAI, p: Pick<Project, "script" | "chara
     };
     // Normalise the text once, then record what was guessed (setField clears it).
     for (const f of FIELD_PATHS) setField(beat, f, String(f.split(".").reduce((o: unknown, k) => (o as Record<string, unknown>)?.[k], b) ?? "").trim());
+    beat.overlays = planLabel(beat, Object.fromEntries(p.characters.map((c) => [c.id, c.name])));
     beat.assumed = assumed.filter((f) => FIELD_PATHS.includes(f));
     out.push(beat);
   }

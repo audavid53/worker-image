@@ -16,6 +16,8 @@ const Body = z.object({
   characters: z.array(z.any()).max(12),
   environments: z.array(z.any()).max(20),
   type: z.string().max(32),
+  title: z.string().max(300).default(""),
+  goal: z.string().max(1000).optional(),
   aspect: z.string().max(16),
   tone: z.string().max(1000).default(""),
   /** The script beats to break down. */
@@ -25,7 +27,7 @@ const Body = z.object({
 export const POST = aiRoute(
   Body,
   async (b) => {
-    const p = b as unknown as Pick<Project, "script" | "characters" | "environments">;
+    const p = b as unknown as Pick<Project, "script" | "characters" | "environments" | "type" | "title">;
     if (!features.ai) return { offline: true, data: draftBreakdown(p, b.ids) };
     const script = p.script
       .map((beat) => {
@@ -40,7 +42,7 @@ export const POST = aiRoute(
       schema: BreakdownAI,
       name: "directors_breakdown",
       instructions: BREAKDOWN_INSTRUCTIONS,
-      input: `Film: ${b.type}, ${b.aspect}. Tone: ${b.tone || "as written"}\nCharacters:\n${p.characters.map((c) => `- ${c.id}: ${c.name}. ${c.description}`).join("\n")}\nEnvironments:\n${p.environments.map((e) => `- ${e.id}: ${e.name}. ${e.description}`).join("\n")}\n\n${script}`,
+      input: `Film: ${b.title ? `"${b.title}", ` : ""}${b.type}, ${b.aspect}.${b.goal ? ` Learning goal: ${b.goal}.` : ""} Tone: ${b.tone || "as written"}\nCharacters:\n${p.characters.map((c) => `- ${c.id}: ${c.name}. ${c.description}`).join("\n")}\nEnvironments:\n${p.environments.map((e) => `- ${e.id}: ${e.name}. ${e.description}`).join("\n")}\n\n${script}`,
       effort: "medium",
       timeoutMs: 270_000,
       retries: 0,

@@ -59,6 +59,9 @@ export function splitBeat(p: Project, id: string, at: number): string | null {
   second.id = uid("db");
   second.seconds = r2(b.seconds - at);
   second.lines = b.lines.filter((l) => l.at >= at - 0.01).map((l) => ({ ...l, at: r2(Math.max(0, l.at - at)) }));
+  // Labels go with the half they are in; one across the cut plays in both.
+  second.overlays = b.overlays?.filter((c) => c.end > at + 0.1).map((c) => ({ ...structuredClone(c), id: c.start < at ? uid("ov") : c.id, start: r2(Math.max(0, c.start - at)), end: r2(c.end - at), enter: c.start < at ? ("none" as const) : c.enter }));
+  b.overlays = b.overlays?.filter((c) => c.start < at - 0.1).map((c) => ({ ...c, end: r2(Math.min(at, c.end)), exit: c.end > at + 0.1 ? ("none" as const) : c.exit }));
   second.startPose = b.endPose;
   b.lines = b.lines.filter((l) => l.at < at - 0.01);
   b.seconds = r2(at);
@@ -78,6 +81,7 @@ export function duplicateBeat(p: Project, id: string): string | null {
   const copy = structuredClone(p.directed![i]);
   copy.id = uid("db");
   copy.status = "draft";
+  copy.overlays = copy.overlays?.map((c) => ({ ...c, id: uid("ov") }));
   copy.lines = copy.lines.map((l) => ({ ...l, id: uid("ln") }));
   p.directed!.splice(i + 1, 0, copy);
   return copy.id;

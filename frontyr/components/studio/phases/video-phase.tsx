@@ -34,13 +34,14 @@ import {
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Chip, Segmented } from "@/components/ui/chip";
-import { Input, Textarea } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api, uploadFile } from "@/lib/api";
 import { shotLabel } from "@/lib/camera";
 import { buildSegments, collectSegment, compilePrompt, previzKey, segmentReferences, shotsInRange, type PromptRef } from "@/lib/render";
 import { beatSpans } from "@/lib/directed";
-import { newOverlay, TEXT_STYLES } from "@/lib/overlay";
+import { copyOverlay, editOverlay, filmOverlays, newOverlay } from "@/lib/overlay";
+import { OverlayPanel, overlayName } from "../overlay-panel";
 import { promptPack } from "@/lib/prompt-pack";
 import { aspectRatio } from "@/lib/scene-state";
 import { useProjects } from "@/lib/store";
@@ -64,8 +65,6 @@ const elapsed = (iso: string) => {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
-
-const TEXT_COLORS: Record<string, string> = { "#ffffff": "White", "#facc15": "Yellow", "#7ab82b": "Green", "#3ba7f5": "Blue", "#f25ca2": "Pink", "#ff7a59": "Coral", "#16210c": "Black" };
 
 function dataUrlToFile(url: string, name: string): File {
   const [head, b64] = url.split(",");
@@ -130,7 +129,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
 
   const segments = useMemo(() => buildSegments(project, chunk, project.render.segments), [project, chunk]);
   const duration = Math.max(1, ...segments.map((s) => s.end));
-  const titles = project.overlays;
+  const titles = filmOverlays(project).filter((x) => x.role === "final");
   const music = project.render.music ?? [];
   useRenderPlayback(duration);
 
@@ -156,11 +155,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
     );
   /** The project as it is now, for work that outlives a render (capturing and submitting several sequences). */
   const latest = () => useProjects.getState().projects[project.id] ?? project;
-  const patchTitle = (id: string, fn: (x: OverlayClip) => void) =>
-    update(project.id, (d) => {
-      const x = d.overlays.find((o) => o.id === id);
-      if (x) fn(x);
-    });
+  const patchTitle = (id: string, fn: (x: OverlayClip) => void) => update(project.id, (d) => editOverlay(d, id, fn));
   const patchMusic = (id: string, fn: (x: MusicClip) => void) => update(project.id, (d) => fn((d.render.music ??= []).find((x) => x.id === id)!));
 
   /* ── Render library (server) ── */
@@ -357,7 +352,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
     setT(Math.min(o.end - 0.05, o.start + 0.6));
   };
   const removeTitle = (id: string) => {
-    update(project.id, (d) => void (d.overlays = d.overlays.filter((x) => x.id !== id)));
+    update(project.id, (d) => editOverlay(d, id, () => false));
     setSel(null);
     setPanel(null);
   };
@@ -423,7 +418,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
 
   /* ── Lanes ── */
   const items: LaneItem[] = [
-    ...titles.map((x) => ({ id: x.id, lane: "titles", start: x.start, end: x.end, label: x.content.text.replace(/\s+/g, " "), color: x.content.color === "#ffffff" ? "#9aa58f" : x.content.color, editable: true })),
+    ...titles.map((x) => ({ id: x.id, lane: "titles", start: x.start, end: x.end, label: x.content.type === "text" ? x.content.text.replace(/\s+/g, " ") : overlayName(x), color: x.content.color === "#ffffff" ? "#9aa58f" : x.content.color, editable: true })),
     ...segments.map((s, i) => {
       const name = `${i + 1}. ${project.timeline.beats.find((b) => b.id === s.beatId)?.title ?? ""}`;
       return {
@@ -469,7 +464,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
   } else if (text) {
     tools = [
       { id: "edit", label: "Edit", icon: TextAa, active: panel === "text", onClick: () => toggle("text") },
-      { id: "dup", label: "Duplicate", icon: Copy, onClick: () => update(project.id, (d) => void d.overlays.push({ ...structuredClone(text), id: uid("ov"), start: text.end, end: text.end + (text.end - text.start) })) },
+      { id: "dup", label: "Duplicate", icon: Copy, onClick: () => update(project.id, (d) => copyOverlay(d, text.id)) },
       { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => removeTitle(text.id) },
     ];
   } else if (track) {
@@ -496,7 +491,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
     ];
   }
 
-  const panelTitle: Record<string, string> = { generate: seg ? "Generate this sequence" : "Generate the video", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: "Title", volume: "Music volume", export: "Export ready", library: "Library" };
+  const panelTitle: Record<string, string> = { generate: seg ? "Generate this sequence" : "Generate the video", prompt: "Prompt", chunk: "Sequence length", style: "Prompt style", text: text ? overlayName(text) : "Title", volume: "Music volume", export: "Export ready", library: "Library" };
   const ready = segments.filter((s) => s.videoUrl).length;
   const allReady = ready === segments.length && segments.length > 0;
   const capturing = !!busy?.startsWith("previz:");
@@ -754,55 +749,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
               </Button>
             </div>
           ) : null}
-          {panel === "text" && text ? (
-            <div className="space-y-3">
-              <Textarea rows={2} aria-label="Text" className="min-h-0 text-base font-bold" value={text.content.text} onChange={(e) => patchTitle(text.id, (x) => ((x.content.text = e.target.value), (x.label = e.target.value)))} autoFocus />
-              <Segmented
-                value={text.content.style}
-                onChange={(v) => patchTitle(text.id, (x) => ((x.content.style = v), (x.pin.offset[0] = TEXT_STYLES[v].offset[0])))}
-                options={(["title", "caption", "label"] as const).map((v) => ({ value: v, label: TEXT_STYLES[v].label }))}
-              />
-              <Field label="Place">
-                <Segmented
-                  value={String(text.pin.offset[1])}
-                  onChange={(v) => patchTitle(text.id, (x) => void (x.pin.offset = [TEXT_STYLES[x.content.style].offset[0], Number(v)]))}
-                  options={[
-                    { value: "0.1", label: "Top" },
-                    { value: "0.5", label: "Middle" },
-                    { value: "0.88", label: "Bottom" },
-                  ]}
-                />
-              </Field>
-              <Field label="Comes in">
-                <Segmented
-                  value={text.enter}
-                  onChange={(v) => patchTitle(text.id, (x) => void (x.enter = v))}
-                  options={[
-                    { value: "none", label: "Cut" },
-                    { value: "fade", label: "Fade" },
-                    { value: "pop", label: "Pop" },
-                    { value: "draw-on", label: "Write on" },
-                  ]}
-                />
-              </Field>
-              <Field label="Goes out">
-                <Segmented
-                  value={text.exit}
-                  onChange={(v) => patchTitle(text.id, (x) => void (x.exit = v))}
-                  options={[
-                    { value: "none", label: "Cut" },
-                    { value: "fade", label: "Fade" },
-                  ]}
-                />
-              </Field>
-              <div className="flex gap-3 pt-1">
-                {Object.entries(TEXT_COLORS).map(([c, name]) => (
-                  <button key={c} onClick={() => patchTitle(text.id, (x) => void (x.content.color = c))} aria-pressed={text.content.color === c} className={cn("size-9 rounded-full ring-2 ring-offset-2", text.content.color === c ? "ring-[#16210c]" : "ring-black/10")} style={{ background: c }} aria-label={name} />
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">Drag the text on the picture to place it freely.</p>
-            </div>
-          ) : null}
+          {panel === "text" && text ? <OverlayPanel clip={text} onChange={(fn) => patchTitle(text.id, fn)} /> : null}
           {panel === "volume" && track ? (
             <label className="flex items-center gap-3 text-sm font-extrabold">
               <SpeakerHigh weight="fill" className="size-5 text-[#3d4735]" />
@@ -834,15 +781,6 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
           ) : null
         }
       />
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-3" role="group" aria-label={label}>
-      <span className="w-16 shrink-0 text-xs font-bold text-muted-foreground">{label}</span>
-      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }

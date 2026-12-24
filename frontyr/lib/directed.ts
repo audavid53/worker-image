@@ -1,4 +1,5 @@
 // The director's breakdown: its fields, their order on screen, and where each beat sits in the film.
+import { planLabel } from "./overlay";
 import type { DirectedBeat, DirectedLine, Project, ScriptBeat } from "./types";
 import { uid } from "./utils";
 
@@ -146,7 +147,7 @@ const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const firstSentence = (s: string) => s.split(/(?<=[.!?])\s/)[0] ?? s;
 
 /** A complete, plain breakdown read straight from the script: one directed beat per action block. */
-export function draftBreakdown(p: Pick<Project, "script" | "characters" | "environments">, ids: string[]): DirectedBeat[] {
+export function draftBreakdown(p: Pick<Project, "script" | "characters" | "environments"> & Partial<Pick<Project, "type" | "title">>, ids: string[]): DirectedBeat[] {
   const out: DirectedBeat[] = [];
   const named = (t: string) => p.characters.filter((c) => new RegExp(`\\b${c.name.replace(/[^\w ]/g, ".")}\\b`, "i").test(t)).sort((a, b) => t.toLowerCase().indexOf(a.name.toLowerCase()) - t.toLowerCase().indexOf(b.name.toLowerCase()));
   for (const sb of p.script.filter((b) => ids.includes(b.id))) {
@@ -201,7 +202,8 @@ export function draftBreakdown(p: Pick<Project, "script" | "characters" | "envir
           cut: { reason: n === 1 ? "New place or moment" : "The next action starts", transition: "Hard cut", mustMatch: n === 1 ? "Nothing carries over" : "Position and direction of travel" },
           surroundings: env?.lighting || "Even light; feet stay on the ground",
           sound: moves ? "Footsteps" : "Room tone",
-          overlay: "",
+          // A lesson names each part on screen; only words from the script or the idea are used.
+          overlay: p.type === "educational" && n === 1 ? `"${(/question/i.test(sb.title) && p.title) || sb.title}" label` : "",
           lines: laid.lines,
           assumed: ["intent", "emotion", "startPose", "endPose", "eyeline", "path", "speed", "weight", "staging.world", "staging.screenStart", "staging.screenEnd", "staging.direction", "camera.size", "camera.angle", "camera.height", "camera.lens", "camera.move", "cut.reason", "cut.mustMatch", "surroundings", "sound"],
           status: "draft",
@@ -209,5 +211,7 @@ export function draftBreakdown(p: Pick<Project, "script" | "characters" | "envir
       }
     }
   }
+  const names = Object.fromEntries(p.characters.map((c) => [c.id, c.name]));
+  for (const b of out) b.overlays = planLabel(b, names);
   return out;
 }

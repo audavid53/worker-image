@@ -7,6 +7,7 @@ import { formatTime } from "./utils";
 import { beatSpans, fingerprint } from "./directed";
 import { specFor } from "./scene/spec";
 import { collectScenes } from "./scene/segment";
+import { coveredArea, filmOverlays } from "./overlay";
 import { describePacing, motionAt } from "./keys";
 import { holdSentence, MOTION_INFO, POSE_INFO } from "./motions";
 
@@ -532,6 +533,20 @@ export interface CompileOptions {
 export const FRAME_LINE =
   "The video starts exactly on the given first frame, a 3D block-out of this shot: keep its composition, camera, lens and where everyone stands, restyle the placeholder shapes into the characters and set described here, and animate everyone naturally as described.";
 
+/** Where the app will draw on top of this sequence, so the model leaves it calm. Never says what is drawn: a model told about words tries to write them. */
+export function roomLines(project: Project, seg: Pick<RenderSegment, "start" | "end">): string[] {
+  if (project.overlaysHidden) return [];
+  const areas = new Map<string, [number, number]>();
+  for (const c of filmOverlays(project)) {
+    const area = c.start < seg.end && c.end > seg.start ? coveredArea(c) : null;
+    if (!area) continue;
+    const at: [number, number] = [Math.max(0, c.start - seg.start), Math.min(seg.end, c.end) - seg.start];
+    const had = areas.get(area);
+    areas.set(area, had ? [Math.min(had[0], at[0]), Math.max(had[1], at[1])] : at);
+  }
+  return [...areas].map(([area, [at, end]]) => `${span({ at, end })} keep ${area} calm and uncluttered, with no important action there.`);
+}
+
 const secs = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 const span = (x: { at: number; end: number }) => `From ${secs(x.at)} to ${secs(x.end)} s:`;
 
@@ -599,6 +614,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
   const video = !opts.words && (opts.video ?? !!segment.previzUrl);
   const blocks = project.engine === "scenes" ? SCENE_LEGEND : (project.bodies ?? "blocks") === "blocks";
   const refLines = opts.frame ? [FRAME_LINE, ...(blocks ? [typeof blocks === "string" ? blocks : BLOCK_LEGEND] : [])] : referenceLines(refs, video, d.shots.every((s) => s.detailed), blocks);
+  const room = roomLines(project, segment);
   const baseLighting = env?.lighting ?? "";
   const lightLine = d.shots[0]?.look.lighting ? `Lighting: ${d.shots[0].look.lighting}.` : "";
 
@@ -619,6 +635,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
       for (const dl of s.dialogue) lines.push(`${span(dl)} ${dl.who}${dl.delivery ? `, ${dl.delivery},` : ""} says: "${dl.text}"`);
       if (s.sounds.length) lines.push(`Sound: ${s.sounds.map((x) => x.text).join("; ")}.`);
     });
+    lines.push(...room);
     if (d.ambience.length) lines.push(`\nAmbience: ${d.ambience.join("; ")}.`);
     lines.push(`\n${AVOID}`);
     return lines.join("\n");
@@ -643,7 +660,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
       for (const text of shotExtras({ ...s, movement: [] }, look)) parts.push({ rank: 3, text });
       parts.push(...timeline(s, model));
     });
-    parts.push({ rank: 1, text: AVOID });
+    parts.push(...room.map((text) => ({ rank: 1, text })), { rank: 1, text: AVOID });
     return fitPrompt(parts, opts.limit ?? STYLE_LIMIT[model]).text;
   }
 
@@ -662,6 +679,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
     if (s.blocking.length) out.push(`BLOCKING: ${s.blocking.join("; ")}`);
     if (s.movement.length) out.push(`MOVEMENT:\n${s.movement.map((m) => `  - ${m}`).join("\n")}`);
     if (s.holds.length) out.push(`PROPS: ${s.holds.join(". ")}`);
+    if (s.notes?.length) out.push(`NOTES:\n${s.notes.map((n) => `  - ${n}`).join("\n")}`);
     if (s.look.lighting !== (d.shots[0]?.look.lighting ?? "")) out.push(`LIGHTING: ${s.look.lighting}`);
     if (s.look.grade) out.push(`LOOK: ${s.look.grade}`);
     if (s.perspective) out.push(`PERSPECTIVE: ${s.perspective}`);
@@ -671,6 +689,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
     if (s.sounds.length) out.push(`SFX:\n${s.sounds.map((a) => `  ${ts(a.at)} ${a.text}`).join("\n")}`);
   });
   if (d.ambience.length) out.push(`\nAMBIENCE: ${d.ambience.join("; ")}`);
+  if (room.length) out.push(`KEEP CLEAR:\n${room.map((l) => `  - ${l}`).join("\n")}`);
   out.push(`AVOID: ${AVOID}`);
   return out.join("\n");
 }

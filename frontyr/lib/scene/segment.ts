@@ -4,6 +4,7 @@
 import { beatSpans, r2 } from "../directed";
 import type { DirectedBeat, MeasuredClip, Project, RenderSegment, SeenAt } from "../types";
 import type { SegmentData } from "../render";
+import { sketchNotes } from "./brief";
 import { MOVE_NAME, facingName } from "./measure";
 import type { Move } from "./words";
 
@@ -86,6 +87,7 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
           i === 0 && says(b.surroundings) ? `Surroundings: ${clean(b.surroundings)}` : "",
           i === 0 && says(b.eyeline) ? `${name(b.who[0])} looks at ${low(clean(b.eyeline))}` : "",
           i === 0 && start > segment.start && says(b.cut.mustMatch) ? `Across the cut, match ${low(clean(b.cut.mustMatch))}` : "",
+          ...sketchNotes(b).filter((s) => mine({ start: s.at })).map((s) => `From ${at(s.at).toFixed(1)} to ${at(s.end).toFixed(1)} s: ${clean(s.text)}`),
         ].filter(Boolean),
         actions: [...main, ...detail, ...effects].filter((a) => a.text),
         dialogue: b.lines.filter((l) => mine({ start: l.at })).map((l) => ({ at: at(l.at), end: at(l.at + l.seconds), who: name(l.who), delivery: l.delivery, text: l.text })),

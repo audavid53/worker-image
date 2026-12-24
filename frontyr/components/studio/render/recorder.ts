@@ -3,8 +3,7 @@
 // video or 3D previz), the 2D layer, and the music/video audio, into a video file.
 // Used for "capture previz" (motion reference for the video model) and for the final export.
 import { useEditor } from "@/lib/editor-store";
-import { drawOverlays } from "@/lib/overlay";
-import type { OverlayClip } from "@/lib/types";
+import { drawOverlays, type PlacedOverlay } from "@/lib/overlay";
 
 let ctx: AudioContext | null = null;
 let bus: GainNode | null = null;
@@ -51,7 +50,7 @@ export interface RecordOptions {
   width: number;
   aspect: number;
   /** The 2D layer, drawn over the picture. Leave it out when capturing the block-out for a video model. */
-  overlays?: OverlayClip[];
+  overlays?: PlacedOverlay[];
   audio?: boolean;
   forcePreviz?: boolean;
   onProgress?: (p: number) => void;

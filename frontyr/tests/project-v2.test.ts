@@ -37,7 +37,7 @@ describe("project version 2", () => {
     const p = migrateProject(v1("render", {}));
     expect(p.version).toBe(2);
     expect(p.render).not.toHaveProperty("texts");
-    expect(p.overlays.map((o) => [o.start, o.end, o.role, o.content.text, o.pin.offset])).toEqual([
+    expect(p.overlays.map((o) => [o.start, o.end, o.role, (o.content as { text: string }).text, o.pin.offset])).toEqual([
       [1, 3, "final", "Hello", [0.06, 0.1]],
       [60, 64, "final", "PART 3\nNEXT WEEK", [0.5, 0.5]],
     ]);

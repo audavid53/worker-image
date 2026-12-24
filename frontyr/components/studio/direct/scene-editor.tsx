@@ -4,10 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
+  ArrowUpRight,
   Camera,
   CaretLeft,
   CaretRight,
   CheckCircle,
+  Circle,
+  ClosedCaptioning,
   CircleNotch,
   ClockCounterClockwise,
   Copy,
@@ -17,8 +20,11 @@ import {
   LockOpen,
   MagicWand,
   Pause,
+  PencilSimple,
   Play,
   Scissors,
+  Square,
+  Tag,
   SlidersHorizontal,
   Sparkle,
   SpeakerHigh,
@@ -33,25 +39,29 @@ import { Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { beatSpans, filmLength, r2, spanAt } from "@/lib/directed";
 import { useEditor } from "@/lib/editor-store";
+import { BEAT_LABEL, copyOverlay, editOverlay, filmOverlays, freeSpot, newOverlay, planLabel, repin } from "@/lib/overlay";
 import { buildBeats, remeasure, restoreScene, useBuild } from "@/lib/scene/build";
 import { facingName } from "@/lib/scene/measure";
 import { deleteBeat, duplicateBeat, fromCode, MAX_BEAT, setControl, setCue, setLineAt, setLocked, setSeconds, shortest, splitBeat } from "@/lib/scene/ops";
 import { staleness } from "@/lib/scene/spec";
 import { aspectRatio } from "@/lib/scene-state";
 import { useProjects } from "@/lib/store";
-import type { DirectedBeat, MeasuredClip, Project } from "@/lib/types";
-import { cn, formatTime } from "@/lib/utils";
+import type { DirectedBeat, MeasuredClip, OverlayClip, Project, TextItem } from "@/lib/types";
+import { cn, formatTime, uid } from "@/lib/utils";
 import { BeatFields } from "../breakdown/beat-fields";
 import { FitFrame } from "../fit-frame";
 import { HistoryControls } from "../history-controls";
 import { usePlayback } from "../phases/timeline-phase";
+import { DrawLayer, type DrawTool } from "../draw-layer";
+import { OverlayPanel, overlayName } from "../overlay-panel";
+import { OverlayLayer } from "../render/sequence-player";
 import { ToolBar, ToolPanel, type Tool } from "../tool-dock";
 import { BeatLanes, type Lane } from "./beat-lanes";
 import { BeatAudio } from "./beat-audio";
 import { SceneCanvas } from "./scene-canvas";
 
 type Tab = "2d" | "3d" | "camera" | "audio";
-type Panel = "prompt" | "adjust" | "timing" | "versions" | "clip" | null;
+type Panel = "overlay" | "prompt" | "adjust" | "timing" | "versions" | "clip" | null;
 const TABS: { id: Tab; label: string; icon: Tool["icon"] }[] = [
   { id: "2d", label: "2D", icon: TextAa },
   { id: "3d", label: "3D", icon: Cube },
@@ -70,6 +80,9 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
   const [panel, setPanel] = useState<Panel>(null);
   const [clip, setClip] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  /** Drawing on the picture: the tool, and the sketch that new strokes join. */
+  const [draw, setDraw] = useState<{ tool: DrawTool; id?: string } | null>(null);
+  const overlays = useMemo(() => filmOverlays(project), [project]);
 
   const spans = useMemo(() => beatSpans(project), [project]);
   const span = spanAt(spans, t);
@@ -115,6 +128,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
     setAll(false);
     setPanel(null);
     setClip(null);
+    setDraw(null);
     setT(s.start);
   };
 
@@ -139,13 +153,59 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
   };
 
   const clips = beat.measured ?? [];
-  const lanes = lanesFor(project, clips, tab);
+  const lanes = [...(tab === "2d" ? overlayLanes(beat) : []), ...lanesFor(project, clips, tab)];
+  const drawn = beat.overlays?.find((c) => c.id === clip);
+  const planned = planLabel(beat, Object.fromEntries(project.characters.map((c) => [c.id, c.name]))).filter((x) => !beat.overlays?.some((c) => c.label === x.label));
   const picked = clips.find((c) => c.id === clip);
   const stale = staleness(project, beat);
   const missed = beat.scene?.review.at(-1)?.missed ?? [];
 
+  const local = Math.min(beat.seconds, Math.max(0, t - span.start));
+  /** Labels sit on top of the scene, so they can be changed on an approved beat too. */
+  const addOverlay = (c: OverlayClip, open = true) => {
+    update(project.id, (d) => {
+      (d.directed!.find((b) => b.id === beat.id)!.overlays ??= []).push(c);
+      d.overlaysHidden = undefined;
+    });
+    setClip(c.id);
+    if (!open) return;
+    setPlaying(false);
+    setPanel("overlay");
+    // The entrance starts invisible: show it in place.
+    setT(Math.min(span.end - 0.02, span.start + c.start + 0.6));
+  };
+  const addText = (style: TextItem["style"]) => {
+    const start = r2(Math.min(local, Math.max(0, beat.seconds - 1)));
+    const c = newOverlay(style, start, beat.seconds);
+    if (style === "label") c.content.size = BEAT_LABEL;
+    c.pin.offset = freeSpot(beat, c);
+    addOverlay(c);
+  };
+  const stroke = (path: [number, number][]) => {
+    const id = draw?.id;
+    if (id && beat.overlays?.some((c) => c.id === id)) return update(project.id, (d) => editOverlay(d, id, (c) => void (c.content.type === "strokes" && c.content.paths.push(path))));
+    const c = drawing({ type: "strokes", paths: [path], color: "#facc15" }, [0, 0], "sketch", local, beat.seconds);
+    addOverlay(c, false);
+    setDraw((x) => x && { ...x, id: c.id });
+  };
+
   const toggle = (p: Panel) => setPanel((cur) => (cur === p ? null : p));
-  const tools: Tool[] = [
+  const marks: Tool[] = drawn
+    ? [
+        { id: "edit", label: "Edit", icon: SlidersHorizontal, active: panel === "overlay", onClick: () => toggle("overlay") },
+        { id: "dup", label: "Duplicate", icon: Copy, onClick: () => update(project.id, (d) => copyOverlay(d, drawn.id)) },
+        { id: "del", label: "Delete", icon: Trash, danger: true, onClick: () => (update(project.id, (d) => editOverlay(d, drawn.id, () => false)), setClip(null), setPanel(null)) },
+      ]
+    : [
+        { id: "label", label: "Label", icon: Tag, onClick: () => addText("label") },
+        { id: "title", label: "Title", icon: TextAa, onClick: () => addText("title") },
+        { id: "sketch", label: "Sketch", icon: PencilSimple, onClick: () => (setPlaying(false), setPanel(null), setDraw({ tool: "pen" })) },
+        { id: "arrow", label: "Arrow", icon: ArrowUpRight, onClick: () => (setPlaying(false), setPanel(null), setDraw({ tool: "arrow" })) },
+        { id: "caption", label: "Caption", icon: ClosedCaptioning, onClick: () => addText("caption") },
+        { id: "circle", label: "Ring", icon: Circle, onClick: () => (setPlaying(false), setPanel(null), setDraw({ tool: "circle" })) },
+        { id: "box", label: "Box", icon: Square, onClick: () => (setPlaying(false), setPanel(null), setDraw({ tool: "box" })) },
+      ];
+  const tools: Tool[] = tab === "2d" ? marks : [
     { id: "prompt", label: "Prompt", icon: Sparkle, active: panel === "prompt", onClick: () => toggle("prompt") },
     { id: "adjust", label: "Adjust", icon: SlidersHorizontal, active: panel === "adjust", onClick: () => toggle("adjust") },
     { id: "timing", label: "Timing", icon: Timer, active: panel === "timing", onClick: () => toggle("timing") },
@@ -198,6 +258,18 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
       <div className="relative mx-2 h-[42dvh] shrink-0 overflow-hidden rounded-[26px] bg-[#1b2413]">
         <FitFrame aspect={aspectRatio(project)}>
           <SceneCanvas project={project} />
+          {project.overlaysHidden ? null : <OverlayLayer overlays={overlays} t={t} sketches={!all} selectedId={tab === "2d" ? drawn?.id : undefined} onMove={(id, offset) => update(project.id, (d) => editOverlay(d, id, (c) => void (c.pin.offset = offset)))} />}
+          {draw ? (
+            <DrawLayer
+              tool={draw.tool}
+              color="#facc15"
+              onStroke={stroke}
+              onShape={(shape, from, to) => {
+                setDraw(null);
+                addOverlay(drawing({ type: "shape", shape, to: [r2(to[0] - from[0]), r2(to[1] - from[1])], color: "#facc15" }, from, "final", local, beat.seconds));
+              }}
+            />
+          ) : null}
         </FitFrame>
         {here ? (
           <div className="absolute inset-x-3 top-3 flex items-center gap-2 rounded-2xl bg-[#16210c]/90 py-2 pl-3 pr-2 text-white" role="status">
@@ -213,7 +285,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
         ) : beat.scene?.by === "draft" ? (
           <span className="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-xs font-bold text-white">Plain draft</span>
         ) : null}
-        <div className="absolute inset-x-0 bottom-2.5 flex justify-center">
+        <div className={cn("absolute inset-x-0 bottom-2.5 flex justify-center", draw && "hidden")}>
           <div className="flex items-center gap-1 rounded-full bg-black/60 p-1 text-white">
             <button onClick={() => goBeat(span.index - 1)} disabled={span.index === 0} aria-label="Previous beat" className="grid size-9 place-items-center rounded-full active:scale-90 disabled:opacity-35">
               <CaretLeft weight="bold" className="size-4" />
@@ -243,7 +315,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
 
       <div className="flex gap-1 px-2" role="tablist" aria-label="What to look at">
         {TABS.map((x) => (
-          <button key={x.id} role="tab" aria-selected={tab === x.id} onClick={() => (setTab(x.id), setPanel(null), setClip(null))} className={cn("flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl text-[13px] font-bold transition", tab === x.id ? "bg-brand-100 text-brand-800" : "text-foreground/70")}>
+          <button key={x.id} role="tab" aria-selected={tab === x.id} onClick={() => (setTab(x.id), setPanel(null), setClip(null), setDraw(null))} className={cn("flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl text-[13px] font-bold transition", tab === x.id ? "bg-brand-100 text-brand-800" : "text-foreground/70")}>
             <x.icon weight="fill" className="size-4" /> {x.label}
           </button>
         ))}
@@ -256,16 +328,40 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
           start={span.start}
           seconds={beat.seconds}
           selected={clip ?? undefined}
-          onSelect={(c) => (setClip(c.id), setPanel("clip"))}
-          empty={!beat.scene ? "Build the scene to see what happens and when." : tab === "2d" ? "Nothing is drawn on top of this beat." : "Nothing here in this beat."}
+          onSelect={(c) => (setClip(c.id), setPanel(beat.overlays?.some((x) => x.id === c.id) ? "overlay" : "clip"))}
+          empty={!beat.scene ? "Build the scene to see what happens and when." : tab === "2d" ? "Nothing is on top of this beat. Add a label, or sketch what the scene should show." : "Nothing here in this beat."}
         >
+          {tab === "2d" && planned.length && !panel ? (
+            <Button variant="soft" className="mt-2" onClick={() => planned.forEach((c) => addOverlay(c, false))}>
+              Add {planned.map((c) => `“${c.label}”`).join(", ")} from the plan
+            </Button>
+          ) : null}
           {tab === "audio" && !panel ? <BeatAudio project={project} beat={beat} /> : null}
         </BeatLanes>
-        <ToolPanel open={!!panel} title={panel === "clip" ? (picked?.label ?? "Clip") : panel === "prompt" ? "Change this beat" : panel === "adjust" ? "Adjust" : panel === "timing" ? "Timing" : "Versions of this beat"} onClose={() => setPanel(null)}>
-          {locked && panel !== "clip" ? (
+        <ToolPanel open={!!panel} title={panel === "overlay" ? (drawn ? overlayName(drawn) : "On top") : panel === "clip" ? (picked?.label ?? "Clip") : panel === "prompt" ? "Change this beat" : panel === "adjust" ? "Adjust" : panel === "timing" ? "Timing" : "Versions of this beat"} onClose={() => setPanel(null)}>
+          {locked && panel !== "clip" && panel !== "overlay" ? (
             <p className="mb-3 flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-900">
               <Lock weight="fill" className="size-4 shrink-0" /> Approved and locked. Unlock it under More to change it.
             </p>
+          ) : null}
+          {panel === "overlay" && drawn ? (
+            <div className="space-y-3">
+              <OverlayPanel
+                clip={drawn}
+                onChange={(fn) => {
+                  update(project.id, (d) => editOverlay(d, drawn.id, fn));
+                  // A finished sketch draws itself on: show it done, not at its empty first moment.
+                  const now = useProjects.getState().projects[project.id]?.directed?.find((b) => b.id === beat.id)?.overlays?.find((c) => c.id === drawn.id);
+                  if (drawn.role === "sketch" && now?.role === "final") setT(Math.min(span.end - 0.4, span.start + now.start + 1.5));
+                }}
+                people={beat.who.map((id) => ({ id, name: project.characters.find((c) => c.id === id)?.name ?? id })).filter((p) => beat.seen?.[p.id]?.length)}
+                onPin={(to) => update(project.id, (d) => editOverlay(d, drawn.id, (c) => void (c.pin = repin(drawn, beat, to, local))))}
+              />
+              <div className="grid grid-cols-2 gap-4">
+                <Range label="Starts" unit=" s" min={0} max={Math.max(0.2, beat.seconds - 0.2)} step={0.1} value={drawn.start} onChange={(v) => update(project.id, (d) => editOverlay(d, drawn.id, (c) => void ((c.start = span.start + v), (c.end = Math.max(c.end, c.start + 0.2)))))} />
+                <Range label="Ends" unit=" s" min={0.2} max={beat.seconds} step={0.1} value={Math.min(drawn.end, beat.seconds)} onChange={(v) => update(project.id, (d) => editOverlay(d, drawn.id, (c) => void ((c.end = span.start + v), (c.start = Math.min(c.start, c.end - 0.2)))))} />
+              </div>
+            </div>
           ) : null}
           {panel === "clip" && picked ? <ClipDetail project={project} beat={beat} clip={picked} edit={edit} /> : null}
           {panel === "prompt" ? <PromptPanel key={beat.id} beat={beat} busy={!!build.projectId} missed={missed} stale={stale} onRun={(change) => run([beat.id], change)} /> : null}
@@ -307,7 +403,21 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
         </ToolPanel>
       </div>
 
-      {panel ? null : (
+      {panel ? null : draw ? (
+        <div className="px-3 pb-2">
+          <Button
+            variant="primary"
+            className="h-12 w-full"
+            onClick={() => {
+              const id = draw.id;
+              setDraw(null);
+              if (id) (setClip(id), setPanel("overlay"));
+            }}
+          >
+            {draw.id ? "Done drawing" : draw.tool === "pen" ? "Draw on the picture, or tap to stop" : "Drag on the picture, or tap to stop"}
+          </Button>
+        </div>
+      ) : (
         <div className="px-3 pb-2">
           {unbuilt.length ? (
             <Button variant="primary" className="h-12 w-full" disabled={!!build.projectId} onClick={() => run(unbuilt)}>
@@ -330,10 +440,36 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
           )}
         </div>
       )}
-      <ToolBar tools={tools} />
+      <ToolBar
+        tools={tools}
+        lead={
+          tab === "2d" && drawn ? (
+            <button onClick={() => (setClip(null), setPanel(null))} aria-label="Deselect" className="flex min-w-[56px] flex-col items-center gap-1 pt-1 text-[10.5px] font-extrabold text-foreground/70">
+              <span className="grid size-11 place-items-center rounded-[16px] bg-[#16210c] text-white">
+                <CaretLeft weight="bold" className="size-5" />
+              </span>
+              Back
+            </button>
+          ) : null
+        }
+      />
     </div>
   );
 }
+
+const drawing = (content: OverlayClip["content"], offset: [number, number], role: OverlayClip["role"], at: number, seconds: number): OverlayClip => {
+  const start = r2(Math.min(at, Math.max(0, seconds - 1)));
+  return { id: uid("ov"), trackId: "t-2d", kind: "overlay", role, start, end: seconds, label: content.type === "strokes" ? "Sketch" : "Shape", content, pin: { to: "screen", offset }, enter: "draw-on", exit: "fade" };
+};
+
+/** One row for each thing on top, so two at the same moment never hide each other. */
+const overlayLanes = (b: DirectedBeat): Lane[] =>
+  (b.overlays ?? []).map((c) => ({
+    id: c.id,
+    label: overlayName(c),
+    color: "#5f6f52",
+    clips: [{ id: c.id, track: "2d", label: c.content.type === "text" ? c.content.text : c.note || overlayName(c), start: c.start, end: Math.min(c.end, b.seconds), data: {}, matchesPlan: true }],
+  }));
 
 function lanesFor(p: Project, clips: MeasuredClip[], tab: Tab): Lane[] {
   const name = (id?: string) => p.characters.find((c) => c.id === id)?.name ?? id ?? "";

@@ -3,13 +3,18 @@ import { FIELD_GROUPS, getField } from "../directed";
 import type { DirectedBeat, Environment, Project } from "../types";
 import { castFor, startState } from "./spec";
 
+/** What the director drew over this beat, in their own words. The drawing itself is never sent. */
+export const sketchNotes = (b: DirectedBeat) => (b.overlays ?? []).filter((c) => c.role === "sketch" && c.note?.trim()).map((c) => ({ at: c.start, end: Math.min(c.end, b.seconds), text: c.note!.trim() }));
+
+// Labels are left out: the app draws those itself, so a scene without them is not wrong.
 export function planWords(p: Project, b: DirectedBeat): string {
   const names = Object.fromEntries(p.characters.map((c) => [c.id, c.name]));
-  const fields = FIELD_GROUPS.flatMap((g) => g.fields.map((f) => [`${g.title} / ${f.label}`, getField(b, f.path)] as const)).filter(([, v]) => v.trim());
+  const fields = FIELD_GROUPS.flatMap((g) => g.fields.filter((f) => f.path !== "overlay").map((f) => [`${g.title} / ${f.label}`, getField(b, f.path)] as const)).filter(([, v]) => v.trim());
   return [
     `Length: ${b.seconds} s. Frame: ${p.aspect}.`,
     `Subjects to name: ${b.who.map((id) => `${id} (${names[id] ?? id})`).join(", ") || "none"}`,
     ...fields.map(([k, v]) => `${k}: ${v}`),
+    ...sketchNotes(b).map((s) => `Director's sketch, ${s.at.toFixed(1)} to ${s.end.toFixed(1)} s: ${s.text}`),
     ...b.lines.map((l) => `Line ${l.at.toFixed(1)}–${(l.at + l.seconds).toFixed(1)} s, ${names[l.who] ?? l.who} (${l.delivery}): "${l.text}"`),
   ].join("\n");
 }

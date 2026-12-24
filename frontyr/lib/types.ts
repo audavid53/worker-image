@@ -138,6 +138,8 @@ export interface DirectedBeat {
   measured?: MeasuredClip[];
   /** Where each subject is on screen over time, read from the scene: prompts and pinned labels use it. */
   seen?: Record<string, SeenAt[]>;
+  /** Labels and drawings on this beat, in seconds from its start, so they move with it. They sit on top of the scene and never change it. */
+  overlays?: OverlayClip[];
 }
 
 /** [seconds, x, y, share of the frame height, depth in metres, degrees between the camera and its front]. x and y run −1…1. */
@@ -632,15 +634,37 @@ export interface TextItem {
   text: string;
   style: "title" | "caption" | "label";
   color: string;
+  /** Times the usual size of its style. */
+  size?: number;
 }
+
+/** Freehand lines. Points are fractions of the frame, measured from the pin. */
+export interface Strokes {
+  type: "strokes";
+  paths: [number, number][][];
+  color: string;
+}
+
+/** An arrow, ring or box from the pin to `to`, in fractions of the frame. */
+export interface ShapeItem {
+  type: "shape";
+  shape: "arrow" | "circle" | "box";
+  to: [number, number];
+  color: string;
+}
+
+/** Where a drawing hangs: on the frame, or on a character as the scene moves them. */
+export type OverlayPin = { to: "screen"; offset: [number, number] } | { to: "subject"; id: string; offset: [number, number] };
 
 export interface OverlayClip extends ClipBase {
   kind: "overlay";
   /** "sketch" is a storyboard guide and is never exported; "final" is rendered over the video. */
   role: "sketch" | "final";
-  content: TextItem;
-  /** Where it sits: fractions of the frame, [0, 0] = top left. Titles and captions centre on it; labels start at it. */
-  pin: { to: "screen"; offset: [number, number] };
+  content: TextItem | Strokes | ShapeItem;
+  /** Fractions of the frame: from the top left for "screen", from the middle of the character for "subject". Titles and captions centre on it; labels start at it. */
+  pin: OverlayPin;
+  /** Sketches: what the drawing means. It goes to the scene writer and into the video prompt; the drawing itself never does. */
+  note?: string;
   enter: "none" | "fade" | "draw-on" | "pop";
   exit: "none" | "fade";
 }

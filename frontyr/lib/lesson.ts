@@ -36,6 +36,8 @@ export function offlineLesson(idea: string, goal: string, aspect: Aspect): Proje
   const room = { ...base.environments[0], id: "classroom", name: "Classroom", description: "A bright classroom with one large board and a desk.", mood: "Calm", lighting: "Soft daylight from the left", prompt: "a bright, tidy classroom with one large green board and a wooden desk, soft daylight", objects: [] };
   return {
     ...base,
+    // The idea in full: a title with words left out reads as a mistake when it is shown in the film.
+    title: topic.charAt(0).toUpperCase() + topic.slice(1, 80),
     goal: goal || undefined,
     script,
     characters: [ada],

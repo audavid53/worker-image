@@ -22,7 +22,7 @@ export function toBreakDown(p: Project): string[] {
 
 /** Ask for the breakdown of some script beats. Approved beats are never replaced. */
 export async function breakDown(project: Project, ids: string[]) {
-  const r = await api<{ offline: boolean; data: DirectedBeat[] }>("/api/ai/breakdown", { script: project.script, characters: project.characters, environments: project.environments, type: project.type, aspect: project.aspect, tone: project.story.tone.slice(0, 1000), ids });
+  const r = await api<{ offline: boolean; data: DirectedBeat[] }>("/api/ai/breakdown", { script: project.script, characters: project.characters, environments: project.environments, type: project.type, title: project.title, goal: project.goal, aspect: project.aspect, tone: project.story.tone.slice(0, 1000), ids });
   const locked = new Set(project.directed?.filter((b) => b.status === "approved").map((b) => b.scriptBeatId));
   await saveVersion(project.id, "Before the director's breakdown");
   useProjects.getState().update(project.id, (d) => {
