@@ -180,3 +180,10 @@ describe("one unbroken shot", () => {
     expect(play({ ...spec, code, oneTake: true }).samples.map((s) => s.cam)).toEqual(play({ ...spec, code }).samples.map((s) => s.cam));
   });
 });
+
+it("the last frame still shows an action that runs to the end", () => {
+  const p = story();
+  const b = p.directed![0];
+  const r = play({ ...specFor(p, b), code: `const m = kit.person(cast[0]); const c = cue("run", { track: "action", who: "${b.who[0]}", label: "runs", start: 0, end: seconds }); return { subjects: { ${b.who[0]}: m }, update(t) { m.position.x = c.on(t) ? 2 + t * 0.1 : 0; kit.frame(camera, { on: [2, 1, 0], height: 1.7, fill: 0.5 }); } }` });
+  expect(r.samples.at(-1)!.s[b.who[0]].p[0]).toBeGreaterThan(1.9);
+});

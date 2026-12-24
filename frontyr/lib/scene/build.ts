@@ -219,7 +219,7 @@ export async function restoreScene(projectId: string, beatId: string, versionId:
     const v = b?.scene?.versions.find((x) => x.id === versionId);
     if (!b?.scene || !v || b.status === "approved") return;
     const versions = [asVersion(b, "Before going back"), ...b.scene.versions.filter((x) => x.id !== versionId)].slice(0, MAX_VERSIONS);
-    b.scene = { code: v.code, by: v.by, built: v.built, window: v.window, world: v.world, start: v.start, cast: v.cast, controls: v.controls, cues: v.cues, review: [], versions, oneTake: v.oneTake };
+    b.scene = { code: v.code, by: v.by, built: v.built, window: v.window, world: v.world, start: v.start, cast: v.cast, controls: v.controls, cues: v.cues, review: [], versions, oneTake: v.oneTake ?? (plansCut(b.camera.move) ? undefined : true) };
     b.seconds = Math.max(v.seconds, shortest(b));
   });
   await remeasure(projectId, beatId);

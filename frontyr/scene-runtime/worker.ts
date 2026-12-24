@@ -158,7 +158,8 @@ export function build(spec: SceneSpec): Built {
     camera.position.copy(raw.p);
     camera.quaternion.copy(raw.q);
     camera.fov = raw.fov;
-    user(Math.min(b, Math.max(a, a + (t * (b - a)) / spec.seconds)));
+    // Just short of the end: a cue that runs to the last second is still on in the last frame.
+    user(Math.min(b - 1e-6, Math.max(a, a + (t * (b - a)) / spec.seconds)));
     raw.p.copy(camera.position);
     raw.q.copy(camera.quaternion);
     raw.fov = camera.fov;
