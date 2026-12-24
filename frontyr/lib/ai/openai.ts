@@ -37,7 +37,8 @@ export async function structured<T extends z.ZodType>(opts: {
       input: [{ role: "user", content }],
       reasoning: { effort: opts.effort ?? (opts.fast ? "low" : "medium") },
       text: { format: zodTextFormat(opts.schema, opts.name) },
-    }, { timeout: opts.timeoutMs, maxRetries: opts.retries });
+      // Only what is set: the client rejects `timeout: undefined` instead of using its default.
+    }, { ...(opts.timeoutMs !== undefined && { timeout: Math.round(opts.timeoutMs) }), ...(opts.retries !== undefined && { maxRetries: opts.retries }) });
     if (!res.output_parsed) throw new HttpError(502, "The model returned no structured output.");
     return res.output_parsed as z.infer<T>;
   } catch (e) {
