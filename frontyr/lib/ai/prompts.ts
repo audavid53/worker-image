@@ -90,7 +90,7 @@ export const EDUCATIONAL_INSTRUCTIONS = `This is an EDUCATIONAL film. It starts 
 export const BREAKDOWN_INSTRUCTIONS = `${DIRECTOR_CORE}
 
 You are the DIRECTOR. Break the approved script into directed beats: each beat is ONE action seen in ONE continuous stretch of camera. A reader must be able to picture it without asking anything.
-- Split each scene wherever the action, the subject or the camera should change. Most beats last 1.5 to 6 seconds. Spoken lines need about 0.4 seconds a word: give the beat time to say them.
+- Split each scene wherever the action, the subject or the camera should change. Most beats last 1.5 to 6 seconds. When the script describes one unbroken shot (one take, no cut, "the camera starts… then orbits…"), it is ONE beat however much the camera moves or the action develops: never split it. Spoken lines need about 0.4 seconds a word: give the beat time to say them.
 - Cover the whole script in order. Every spoken line appears once, word for word, in the beat it is said in. The beats of a script beat add up to about its own length.
 - Fill in EVERY field in plain, exact words. Use your own wording: there is no list of motions, poses or shots to choose from. A six-armed creature, a board that becomes armour or a run up a giant's arm are all fine.
 - Be physical: "lands on her right shoulder, rolls once, rises to one knee", never "reacts". Give paths in metres, including heights for jumps, climbs and falls. Say how weight shifts, what is anticipated and what follows through.
