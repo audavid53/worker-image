@@ -34,7 +34,7 @@ export const castFor = (p: Pick<Project, "characters">): SceneCast[] =>
 export const basisFor = (p: Project, b: DirectedBeat) => ({ world: fingerprint(setCodeFor(p, b)), start: startState(p, b), cast: castFor(p) });
 
 /** Run `code` on `basis`, or by default the beat's own scene on what it was built on. */
-export function specFor(p: Project, b: DirectedBeat, attempt?: { code: string; built: number; cues?: BeatScene["cues"]; controls?: BeatScene["controls"] } & ReturnType<typeof basisFor>): SceneSpec {
+export function specFor(p: Project, b: DirectedBeat, attempt?: { code: string; built: number; cues?: BeatScene["cues"]; controls?: BeatScene["controls"]; oneTake?: true } & ReturnType<typeof basisFor>): SceneSpec {
   const s = attempt ?? b.scene;
   const env = p.environments.find((e) => e.id === b.environmentId);
   const current = env?.setCode ?? "";
@@ -49,6 +49,7 @@ export function specFor(p: Project, b: DirectedBeat, attempt?: { code: string; b
     seconds: b.seconds,
     built,
     ...(window ? { window } : {}),
+    ...(s?.oneTake ? { oneTake: true as const } : {}),
     aspect: aspectRatio(p),
     seed: [...b.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7),
     cast: s?.cast ?? castFor(p),

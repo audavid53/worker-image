@@ -2,6 +2,8 @@
 import type { SceneCast, SceneControl, SceneState, Vec3 } from "../types";
 
 export interface SceneSpec {
+  /** One unbroken shot: a snap in the camera is smoothed out by the player. */
+  oneTake?: true;
   code: string;
   /** The shared set's code. */
   world: string;

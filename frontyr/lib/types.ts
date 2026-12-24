@@ -179,6 +179,7 @@ export interface SceneReview {
 
 /** One attempt at a beat: enough to bring it back exactly. */
 export interface SceneVersion {
+  oneTake?: true;
   id: string;
   label: string;
   at: string;
@@ -211,6 +212,10 @@ export interface BeatScene {
   cues: Record<string, [number, number]>;
   review: SceneReview[];
   versions: SceneVersion[];
+  /** Played as one unbroken shot: camera snaps are smoothed out. Older scenes play as they always did. */
+  oneTake?: true;
+  /** Faults measured in the picture as it is now. */
+  problems?: string[];
   /** Where everything stands on the last frame; the next beat starts here. */
   end?: SceneState;
 }

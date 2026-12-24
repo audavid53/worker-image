@@ -41,6 +41,7 @@ import { api, uploadFile } from "@/lib/api";
 import { shotLabel } from "@/lib/camera";
 import { buildSegments, collectSegment, compilePrompt, previzKey, segmentReferences, shotsInRange, type PromptRef } from "@/lib/render";
 import { beatSpans } from "@/lib/directed";
+import { cameraJumps } from "@/lib/scene/segment";
 import { copyOverlay, editOverlay, filmOverlays, newOverlay } from "@/lib/overlay";
 import { OverlayPanel, overlayName } from "../overlay-panel";
 import { promptPack } from "@/lib/prompt-pack";
@@ -324,6 +325,11 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
       const shot = await capturePreviz(s);
       if (!shot) return false;
       s = { ...s, ...shot };
+    }
+    const jumps = cameraJumps(latest(), s);
+    if (jumps.length && videoMode === "reference") {
+      toast(`The camera jumps inside beat ${jumps.join(" and ")}, and the video would copy that. Rebuild it in Direct first. Nothing was sent and no credits were used.`, "error");
+      return false;
     }
     if (videoMode === "reference" && genInfo.video && genInfo.provider === "minimax" && s.previzH264 === false) {
       toast("This browser can't film the animatic in the format MiniMax takes (H.264), so nothing was sent and no credits were used. Open the project in Safari or Chrome, or use First frame or Words only.", "error");

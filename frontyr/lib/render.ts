@@ -561,6 +561,7 @@ const secs = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 const span = (x: { at: number; end: number }) => `From ${secs(x.at)} to ${secs(x.end)} s:`;
 
 /** The usual limits when a prompt is pasted by hand. In the app the chosen model's own limit is used. */
+const ONCE = "Every action happens once only, at the time given. Shorter timed lines are the moments of the longer action, never a repeat of it.";
 const STYLE_LIMIT = { kling: 2500, runway: 1000, minimax: 7000, seedance: 4000 } as const;
 
 export interface PromptPart {
@@ -660,6 +661,7 @@ export function compilePrompt(project: Project, segment: RenderSegment, model: V
       { rank: 2, text: project.style.prompt },
       ...refLines.map((text, i) => ({ rank: i === 0 ? 0 : 1, text })),
       ...(env ? [{ rank: 2, text: `Scene: ${env.name}. ${env.description} ${lightLine}`.trim() }] : []),
+      ...(d.shots.some((s) => s.actions.length > 1) ? [{ rank: 0, text: ONCE }] : []),
       ...(cast.length ? [{ rank: 1, text: `Cast: ${cast.join(" | ").replace(/[.\s]+$/, "")}.` }] : []),
     ];
     d.shots.forEach((s, i) => {

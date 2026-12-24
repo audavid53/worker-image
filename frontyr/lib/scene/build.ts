@@ -1,6 +1,7 @@
 "use client";
 // Builds a beat's scene: write, run, measure, look, fix, up to three rounds, and keep the best attempt.
 // The model only ever returns text; every attempt runs in the sealed frame (host.ts).
+import { plansCut } from "./words";
 import { create } from "zustand";
 import { api } from "../api";
 import { fingerprint } from "../directed";
@@ -97,7 +98,7 @@ interface Attempt {
   score: number;
 }
 
-const asVersion = (b: DirectedBeat, label: string): SceneVersion => ({ id: uid("sv"), label, at: new Date().toISOString(), code: b.scene!.code, built: b.scene!.built, seconds: b.seconds, controls: b.scene!.controls, cues: b.scene!.cues, by: b.scene!.by, world: b.scene!.world, start: b.scene!.start, cast: b.scene!.cast, window: b.scene!.window });
+const asVersion = (b: DirectedBeat, label: string): SceneVersion => ({ id: uid("sv"), label, at: new Date().toISOString(), code: b.scene!.code, built: b.scene!.built, seconds: b.seconds, controls: b.scene!.controls, cues: b.scene!.cues, by: b.scene!.by, world: b.scene!.world, start: b.scene!.start, cast: b.scene!.cast, window: b.scene!.window, oneTake: b.scene!.oneTake });
 /** Put the scene the beat has now on its list of earlier attempts. */
 export const keepVersion = (b: DirectedBeat, label: string): SceneVersion[] => (b.scene ? [asVersion(b, label), ...b.scene.versions].slice(0, MAX_VERSIONS) : []);
 
@@ -112,7 +113,8 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
   const p = project(projectId);
   const b = beatOf(p, beatId);
   const names = namesOf(p);
-  const basis = basisFor(p, b);
+  const oneTake = plansCut(b.camera.move) ? undefined : (true as const);
+  const basis = { ...basisFor(p, b), oneTake };
   const set = setCodeFor(p, b);
   const brief = beatBrief(p, b);
   const pictures = worldPictures(p, b);
@@ -130,9 +132,10 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
     return useBuild.getState().stop;
   };
 
-  for (let round = 1; round <= MAX_ROUNDS; ) {
+  // A fault you can measure (a camera that jumps, a body in a wall) earns one more try; a matter of taste does not.
+  for (let round = 1; round <= MAX_ROUNDS + (best?.measured.problems.length ? 1 : 0); ) {
     if (halt()) break;
-    say(round === 1 ? (change ? "Changing the scene" : "Writing the scene") : `Fixing, round ${round} of ${MAX_ROUNDS}`);
+    say(round === 1 ? (change ? "Changing the scene" : "Writing the scene") : `Fixing, round ${round} of ${Math.max(round, MAX_ROUNDS)}`);
     const w = await api<{ offline: boolean; code?: string }>("/api/ai/scene", { mode: "write", brief, set, pictures, ...(code ? { code, change: ask } : {}) }).catch((e: unknown) => {
       // A later round failing must not lose a scene that already runs.
       if (best) return { offline: false, code: undefined };
@@ -198,6 +201,7 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
       ...basis,
       controls: done.report.controls,
       cues: {},
+      problems: done.measured.problems,
       review: [...reviews.filter((r) => r !== done.review), done.review],
       versions: keepVersion(x, change ? `Before “${change.slice(0, 50)}”` : "Before the rebuild"),
       end: done.report.end,
@@ -215,7 +219,7 @@ export async function restoreScene(projectId: string, beatId: string, versionId:
     const v = b?.scene?.versions.find((x) => x.id === versionId);
     if (!b?.scene || !v || b.status === "approved") return;
     const versions = [asVersion(b, "Before going back"), ...b.scene.versions.filter((x) => x.id !== versionId)].slice(0, MAX_VERSIONS);
-    b.scene = { code: v.code, by: v.by, built: v.built, window: v.window, world: v.world, start: v.start, cast: v.cast, controls: v.controls, cues: v.cues, review: [], versions };
+    b.scene = { code: v.code, by: v.by, built: v.built, window: v.window, world: v.world, start: v.start, cast: v.cast, controls: v.controls, cues: v.cues, review: [], versions, oneTake: v.oneTake };
     b.seconds = Math.max(v.seconds, shortest(b));
   });
   await remeasure(projectId, beatId);
@@ -240,6 +244,7 @@ export async function remeasure(projectId: string, beatId: string): Promise<void
       x.measured = m.clips;
       x.seen = seenOf(report);
       x.scene.end = report.end;
+      x.scene.problems = m.problems;
       const last = x.scene.review.at(-1);
       x.scene.review = [...x.scene.review.slice(0, -1), { round: last?.round ?? 1, passed: last?.passed ?? [], missed: [...m.problems, ...m.differs] }];
     },

@@ -117,3 +117,9 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
 
 /** A beat with no built scene still has a camera: the plan's. */
 const planned = (b: DirectedBeat): MeasuredClip => ({ id: "plan", track: "camera", label: b.camera.move, start: 0, end: b.seconds, data: {}, matchesPlan: true });
+
+/** Beats of this sequence whose camera jumps though the plan is one unbroken shot. Video models turn that into a repeated action. */
+export const cameraJumps = (project: Project, segment: Pick<RenderSegment, "start" | "end">): number[] =>
+  beatSpans(project).flatMap(({ beat: b, start }, i) =>
+    start < segment.end - 0.01 && start + b.seconds > segment.start + 0.01 && !plansCut(b.camera.move) && (b.measured ?? []).filter((c) => c.track === "camera").length > 1 ? [i + 1] : [],
+  );

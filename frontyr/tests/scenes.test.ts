@@ -154,3 +154,29 @@ describe("approve, lock and edit by beat", () => {
     expect(after.at(-1)).not.toBe(keys.at(-1));
   });
 });
+
+describe("one unbroken shot", () => {
+  const snap = (who: string) => `const m = kit.person(cast[0]); camera.fov = 40; return { subjects: { ${who}: m }, update(t) { const z = t < seconds / 2 ? 0 : 1; camera.position.set(z * 1.2, 1.5 + t * 0.1, 5 - z); camera.lookAt(z * 0.8, 1, 0); if (z) camera.fov = 55; else camera.fov = 40; } }`;
+  const setup = () => {
+    const p = story();
+    const b = p.directed![0];
+    b.camera.move = "one smooth move, no cuts";
+    return { p, b, spec: { ...specFor(p, b), code: snap(b.who[0]) } };
+  };
+  it("glides through a camera snap, the same in any order, and leaves the rest of the move alone", () => {
+    const { p, b, spec } = setup();
+    expect(measureScene(b, play(spec), names(p)).problems.join()).toMatch(/camera jumps/);
+    const r = play({ ...spec, oneTake: true });
+    const m = measureScene(b, r, names(p));
+    expect(r.steady).toBe(true);
+    expect(m.problems.join()).not.toMatch(/camera jumps/);
+    expect(m.clips.filter((c) => c.track === "camera")).toHaveLength(1);
+    const before = play(spec).samples;
+    for (const i of [0, before.length - 1]) expect(r.samples[i].cam).toEqual(before[i].cam);
+  });
+  it("does not touch a fast but continuous move", () => {
+    const { b, spec } = setup();
+    const code = `const m = kit.person(cast[0]); return { subjects: { ${b.who[0]}: m }, update(t) { const a = (t / seconds) * 6; camera.position.set(Math.sin(a) * 6, 1.5, Math.cos(a) * 6); camera.lookAt(0, 1, 0); } }`;
+    expect(play({ ...spec, code, oneTake: true }).samples.map((s) => s.cam)).toEqual(play({ ...spec, code }).samples.map((s) => s.cam));
+  });
+});

@@ -42,6 +42,45 @@ interface Built {
   dispose: () => void;
 }
 
+/** A moment where the camera is suddenly somewhere else: by how much, and how long there is to spread it. */
+interface Snap {
+  t: number;
+  by: THREE.Vector3;
+  turn: THREE.Quaternion;
+  fov: number;
+  spread: number;
+}
+
+/** Sixty looks a second. A snap is a step far bigger than the steps around it, so a fast move is not one. */
+function findSnaps(camera: THREE.PerspectiveCamera, update: (t: number) => void, seconds: number): Snap[] {
+  const n = Math.min(3600, Math.round(seconds * 60));
+  const poses = Array.from({ length: n + 1 }, (_, i) => {
+    update((seconds * i) / n);
+    return { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov };
+  });
+  const steps = poses.slice(1).map((z, i) => ({ d: z.p.distanceTo(poses[i].p), r: z.q.angleTo(poses[i].q) }));
+  const calm = (i: number, k: "d" | "r") => Math.max(steps[i - 1]?.[k] ?? 0, steps[i + 1]?.[k] ?? 0);
+  const at = steps.flatMap((s, i) => ((s.d > 0.12 && s.d > calm(i, "d") * 3) || (s.r > 0.05 && s.r > calm(i, "r") * 3) ? [i] : []));
+  return at.map((i, k) => {
+    const [x, z] = [poses[i], poses[i + 1]];
+    const t = (seconds * (i + 0.5)) / n;
+    // Neighbouring snaps share the time between them, so their corrections never overlap.
+    const room = Math.min(t - (k ? (seconds * (at[k - 1] + 0.5)) / n : 0), (k + 1 < at.length ? (seconds * (at[k + 1] + 0.5)) / n : seconds) - t);
+    return { t, by: z.p.clone().sub(x.p), turn: z.q.clone().multiply(x.q.clone().invert()), fov: z.fov - x.fov, spread: Math.max(0.05, Math.min(0.6, room / 2)) };
+  });
+}
+
+/** Half the difference is made up before the snap and half after, so the camera glides through it. */
+function smooth(camera: THREE.PerspectiveCamera, s: Snap, t: number) {
+  const x = 1 - Math.abs(t - s.t) / s.spread;
+  if (x <= 0) return;
+  const k = (x * x * (3 - 2 * x)) / 2;
+  const after = t >= s.t;
+  camera.position.addScaledVector(s.by, after ? -k : k);
+  camera.quaternion.premultiply(new THREE.Quaternion().slerp(after ? s.turn.clone().invert() : s.turn, k));
+  camera.fov += after ? -k * s.fov : k * s.fov;
+}
+
 export function build(spec: SceneSpec): Built {
   const began = performance.now();
   const scene = new THREE.Scene();
@@ -112,13 +151,25 @@ export function build(spec: SceneSpec): Built {
   const user = out.update;
   const [a, b] = spec.window ?? [0, spec.built];
   // The beat's length can change without new code: its time is stretched to fit.
+  // What the code last set, before any smoothing: code that sets the lens once must find it as it left it.
+  const raw = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov };
+  let snaps: Snap[] = [];
   const update = (t: number) => {
+    camera.position.copy(raw.p);
+    camera.quaternion.copy(raw.q);
+    camera.fov = raw.fov;
     user(Math.min(b, Math.max(a, a + (t * (b - a)) / spec.seconds)));
+    raw.p.copy(camera.position);
+    raw.q.copy(camera.quaternion);
+    raw.fov = camera.fov;
+    for (const s of snaps) smooth(camera, s, t);
     camera.aspect = spec.aspect;
     camera.updateProjectionMatrix();
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
   };
+  update(0);
+  if (spec.oneTake) snaps = findSnaps(camera, update, spec.seconds);
   update(0);
 
   let objects = 0;
