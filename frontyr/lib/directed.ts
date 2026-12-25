@@ -1,66 +1,86 @@
 // The director's breakdown: its fields, their order on screen, and where each beat sits in the film.
 import { planLabel } from "./overlay";
-import type { DirectedBeat, DirectedLine, Project, ScriptBeat } from "./types";
+import { syncShot } from "./acts";
+import type { Act, DirectedBeat, DirectedLine, Project, ScriptBeat } from "./types";
 import { uid } from "./utils";
 
-/** Every editable text field, grouped the way a director thinks. `path` also names it in `assumed`. */
-export const FIELD_GROUPS: { title: string; fields: { path: string; label: string; long?: boolean }[] }[] = [
-  { title: "Story", fields: [{ path: "purpose", label: "Purpose", long: true }] },
+interface Field {
+  path: string;
+  label: string;
+  long?: boolean;
+}
+/** Every editable text field of a shot, grouped the way a director thinks. `path` also names it in `assumed`. */
+export const FIELD_GROUPS: { title: string; fields: Field[] }[] = [
   {
-    title: "Performance",
+    title: "Story",
     fields: [
-      { path: "action", label: "Action", long: true },
-      { path: "intent", label: "Intent" },
+      { path: "action", label: "What happens", long: true },
+      { path: "purpose", label: "Purpose", long: true },
       { path: "emotion", label: "Emotion" },
-      { path: "startPose", label: "Starts" },
-      { path: "endPose", label: "Ends" },
-      { path: "eyeline", label: "Looks at" },
     ],
   },
+  // Only for shots without beats: otherwise these are read from the beats.
   {
     title: "Movement",
     fields: [
+      { path: "intent", label: "Intent" },
+      { path: "startPose", label: "Starts" },
+      { path: "endPose", label: "Ends" },
       { path: "path", label: "Path", long: true },
       { path: "speed", label: "Speed" },
       { path: "weight", label: "Weight" },
     ],
   },
   {
-    title: "Staging",
+    title: "Where things sit",
     fields: [
       { path: "staging.world", label: "In the space", long: true },
       { path: "staging.screenStart", label: "On screen, start" },
       { path: "staging.screenEnd", label: "On screen, end" },
-      { path: "staging.direction", label: "Direction" },
+      { path: "staging.direction", label: "Direction across the frame" },
+      { path: "staging.depth", label: "Depth" },
+      { path: "staging.facing", label: "Facing" },
+      { path: "eyeline", label: "Looks at" },
     ],
   },
   {
     title: "Camera",
     fields: [
-      { path: "camera.size", label: "Shot size" },
+      { path: "camera.size", label: "Framing" },
       { path: "camera.angle", label: "Angle" },
       { path: "camera.height", label: "Height" },
       { path: "camera.lens", label: "Lens" },
-      { path: "camera.move", label: "Move" },
+      { path: "camera.move", label: "Move", long: true },
       { path: "camera.follows", label: "Follows" },
+      { path: "camera.timing", label: "Leads, follows or lags" },
     ],
   },
   {
-    title: "Cut",
+    title: "Cut into this shot",
     fields: [
-      { path: "cut.reason", label: "Why cut here" },
+      { path: "cut.point", label: "Cut point" },
       { path: "cut.transition", label: "Transition" },
       { path: "cut.mustMatch", label: "Must match" },
+      { path: "cut.reason", label: "Why cut here" },
     ],
   },
-  { title: "Surroundings", fields: [{ path: "surroundings", label: "Contact, light, effects", long: true }] },
-  { title: "Sound", fields: [{ path: "sound", label: "Effects and music", long: true }] },
+  {
+    title: "Surroundings and sound",
+    fields: [
+      { path: "surroundings", label: "Contact, light, effects", long: true },
+      { path: "sound", label: "Effects and music", long: true },
+    ],
+  },
   { title: "On top", fields: [{ path: "overlay", label: "Label or drawing", long: true }] },
 ];
+/** The groups to show and send: movement comes from the beats when there are any. */
+export const fieldGroups = (b: Pick<DirectedBeat, "acts">) => (b.acts?.length ? FIELD_GROUPS.filter((g) => g.title !== "Movement") : FIELD_GROUPS);
+/** Fields a shot keeps for itself. */
+export const SHOT_PATHS = FIELD_GROUPS.filter((g) => g.title !== "Movement").flatMap((g) => g.fields.map((f) => f.path));
 export const FIELD_PATHS = FIELD_GROUPS.flatMap((g) => g.fields.map((f) => f.path));
 
-/** Fields that may be empty in a complete breakdown (most beats have nothing drawn on top). */
-const OPTIONAL = new Set(["overlay"]);
+/** Fields that may be empty in a complete breakdown (older projects lack some). */
+const OPTIONAL = new Set(["overlay", "staging.depth", "staging.facing", "camera.timing", "cut.point"]);
 
 export function getField(b: DirectedBeat, path: string): string {
   const [a, c] = path.split(".");
@@ -78,9 +98,10 @@ export function setField(b: DirectedBeat, path: string, value: string) {
 }
 
 /** What a beat still lacks before a reader could picture it. */
-export function missingFields(b: DirectedBeat): string[] {
-  return FIELD_PATHS.filter((p) => !OPTIONAL.has(p) && !getField(b, p).trim());
-}
+export const missingFields = (b: DirectedBeat): string[] => [
+  ...(b.acts?.length ? SHOT_PATHS : FIELD_PATHS).filter((p) => !OPTIONAL.has(p) && !getField(b, p).trim()),
+  ...(b.acts ?? []).flatMap((a) => (["intent", "action", "from", "to", "path", "spacing", "weight"] as const).filter((k) => !a[k].trim()).map((k) => `${a.id}.${k}`)),
+];
 
 export interface BeatSpan {
   beat: DirectedBeat;
@@ -146,6 +167,28 @@ export function layLines(lines: Omit<DirectedLine, "at" | "seconds" | "id">[], s
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const firstSentence = (s: string) => s.split(/(?<=[.!?])\s/)[0] ?? s;
 
+/** One beat for each step the script names ("runs, then jumps"), sharing the shot's time. */
+function draftActs(b: DirectedBeat): Act[] {
+  const steps = b.action.split(/;\s*|,?\s+(?:and )?then\s+|(?<=[.!?])\s+/).map((x) => x.trim().replace(/[.\s]+$/, "")).filter((x) => x.length > 2 && !/^(an? )?(extreme |medium |very )?(wide|close|medium|close-up|establishing)( shot)? (on|of)\b/i.test(x)).slice(0, 5);
+  const n = steps.length || 1;
+  return (steps.length ? steps : [b.action]).map((action, i) => ({
+    id: `b${i + 1}`,
+    who: b.who[0] ?? "",
+    start: r2((b.seconds * i) / n),
+    end: r2((b.seconds * (i + 1)) / n),
+    intent: b.intent,
+    action: cap(action),
+    from: i ? "As the last beat ends" : b.startPose,
+    to: i === n - 1 ? b.endPose : "Ready for the next beat",
+    path: i ? "Carries on" : b.path,
+    spacing: b.speed,
+    weight: b.weight,
+    secondary: "Loose parts trail a little and settle",
+    contact: "Feet on the ground",
+    cues: b.sound,
+  }));
+}
+
 /** A complete, plain breakdown read straight from the script: one directed beat per action block. */
 export function draftBreakdown(p: Pick<Project, "script" | "characters" | "environments"> & Partial<Pick<Project, "type" | "title">>, ids: string[]): DirectedBeat[] {
   const out: DirectedBeat[] = [];
@@ -197,9 +240,11 @@ export function draftBreakdown(p: Pick<Project, "script" | "characters" | "envir
             screenStart: moves ? (toRight ? "Left" : "Right") : "Centre",
             screenEnd: moves ? (toRight ? "Right" : "Left") : "Centre",
             direction: moves ? (toRight ? "Left to right" : "Right to left") : "None",
+            depth: "Midground, at a steady distance",
+            facing: moves ? "The way they travel" : "Towards the camera, slightly to one side",
           },
-          camera: { size: cap(size), angle: "Front, slightly to one side", height: /\b(tower|giant|loom|hero)/.test(text) ? "Low" : "Eye level", lens: size === "close" ? "50 mm" : "28 mm", move: moves ? "Tracks alongside" : n === 1 ? "Slow push in" : "Static", follows: lead?.name ?? "The action" },
-          cut: { reason: n === 1 ? "New place or moment" : "The next action starts", transition: "Hard cut", mustMatch: n === 1 ? "Nothing carries over" : "Position and direction of travel" },
+          camera: { size: cap(size), angle: "Front, slightly to one side", height: /\b(tower|giant|loom|hero)/.test(text) ? "Low" : "Eye level", lens: size === "close" ? "50 mm" : "28 mm", move: moves ? "Tracks alongside" : n === 1 ? "Slow push in" : "Static", follows: lead?.name ?? "The action", timing: moves ? "Follows a moment behind, and settles after them" : "Eases in and out" },
+          cut: { reason: n === 1 ? "New place or moment" : "The next action starts", point: n === 1 ? "On the first clear pose" : "As the action begins", transition: "Hard cut", mustMatch: n === 1 ? "Nothing carries over" : "Position and direction of travel" },
           surroundings: env?.lighting || "Even light; feet stay on the ground",
           sound: moves ? "Footsteps" : "Room tone",
           // A lesson names each part on screen; only words from the script or the idea are used.
@@ -210,6 +255,10 @@ export function draftBreakdown(p: Pick<Project, "script" | "characters" | "envir
         });
       }
     }
+  }
+  for (const b of out) {
+    b.acts = draftActs(b);
+    syncShot(b);
   }
   const names = Object.fromEntries(p.characters.map((c) => [c.id, c.name]));
   for (const b of out) b.overlays = planLabel(b, names);

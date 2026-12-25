@@ -570,6 +570,8 @@ export interface PromptPart {
   rank: number;
   /** A shorter way to say it, used before anything of rank 0 would be lost. */
   brief?: string;
+  /** Parts joined with "; ", most important first: the last ones go before the look or the cast does. */
+  clauses?: true;
 }
 
 /** Everything that happens in a shot in time order: camera moves, actions, lines and sounds, each with its seconds. */
@@ -577,7 +579,7 @@ function timeline(s: SegmentData["shots"][number], model: VideoModel): PromptPar
   const rows: (PromptPart & { at: number; order: number })[] = [
     // MiniMax reads bracketed camera commands where they stand, so each goes beside its own moment.
     ...(model === "minimax" ? s.moments.map((m) => ({ at: m.at, order: 0, rank: 0, text: s.moments.length > 1 ? `${m.tag} from ${secs(m.at)} to ${secs(m.end)} s.` : m.tag })) : []),
-    ...s.actions.map((a) => ({ at: a.at, order: 1, rank: 0, text: `${span(a)} ${a.who} — ${a.text}.`, brief: `${secs(a.at)}–${secs(a.end)}s ${a.who}: ${a.text.split(";")[0].replace(/[.\s]+$/, "")}.` })),
+    ...s.actions.map((a) => ({ at: a.at, order: 1, rank: 0, clauses: true as const, text: `${span(a)} ${a.who} — ${a.text}.`, brief: `${secs(a.at)}–${secs(a.end)}s ${a.who}: ${a.text.split(";")[0].replace(/[.\s]+$/, "")}.` })),
     ...s.dialogue.map((l) => ({ at: l.at, order: 2, rank: 1, text: `${span(l)} ${l.who}${l.delivery ? ` (${l.delivery})` : ""} says "${l.text}"` })),
     // Runway makes no sound.
     ...(model === "runway" ? [] : s.sounds.map((x) => ({ at: x.at, order: 3, rank: 3, text: `Sound at ${secs(x.at)} s: ${x.text}.` }))),
@@ -601,10 +603,20 @@ export function fitPrompt(parts: PromptPart[], limit: number): { text: string; l
       const sentences = list[i].text.match(/[^.!?|]+(?:[.!?|]+["”]?|$)\s*/g) ?? [list[i].text];
       while (sentences.length && joined(list).length > limit) {
         left.unshift(sentences.pop()!.trim());
-        list[i].text = sentences.join("").replace(/[|\s]+$/, "");
+        list[i].text = sentences.join("").replace(/[|\s]+$/, "").replace(/([^.!?"”:\])|])$/, "$1.");
       }
     }
     list = list.filter((p) => p.text.trim());
+    // How something moves goes before who it is and where: one detail from every action at a time.
+    for (let more = rank === 3; more && joined(list).length > limit; ) {
+      more = false;
+      for (let i = list.length - 1; i >= 0 && joined(list).length > limit; i--) {
+        const c = list[i].clauses ? list[i].text.split("; ") : [];
+        if (c.length <= 3) continue;
+        list[i].text = `${c.slice(0, -1).join("; ")}.`;
+        more = true;
+      }
+    }
   }
   for (const p of list) {
     if (joined(list).length <= limit) break;

@@ -4,16 +4,18 @@
 import { plansCut } from "./words";
 import { create } from "zustand";
 import { api } from "../api";
-import { fingerprint } from "../directed";
+import { ACT_FIELDS, planChanges, planSnapshot, syncShot } from "../acts";
+import { fingerprint, setField, SHOT_PATHS } from "../directed";
 import { saveVersion, useProjects } from "../store";
-import type { BeatScene, DirectedBeat, Environment, Project, SceneReview, SceneVersion } from "../types";
+import type { BeatCheck, BeatScene, DirectedBeat, Environment, Project, SceneReview, SceneVersion } from "../types";
 import { uid } from "../utils";
+import { craftWords, MEASURED_GOOD } from "./craft";
 import { beatBrief, planWords, setBrief } from "./brief";
 import { draftScene, draftSet } from "./draft";
 import { reportScene, sheetScene } from "./host";
 import { measureScene, reportWords, seenOf, type Measured } from "./measure";
 import type { SceneReport } from "./protocol";
-import { shortest } from "./ops";
+import { shortest, stretch } from "./ops";
 import { basisFor, setCodeFor, specFor, specKey } from "./spec";
 
 /** The reviewer always finds something; a third round cost as much as the first two and rarely changed the staging. */
@@ -35,7 +37,7 @@ const project = (id: string) => {
 };
 const beatOf = (p: Project, id: string) => {
   const b = p.directed?.find((x) => x.id === id);
-  if (!b) throw new Error("That beat no longer exists.");
+  if (!b) throw new Error("That shot no longer exists.");
   return b;
 };
 export const namesOf = (p: Project) => Object.fromEntries(p.characters.map((c) => [c.id, c.name]));
@@ -95,10 +97,11 @@ interface Attempt {
   report: SceneReport;
   measured: Measured;
   review: SceneReview;
+  checks: Record<string, BeatCheck>;
   score: number;
 }
 
-const asVersion = (b: DirectedBeat, label: string): SceneVersion => ({ id: uid("sv"), label, at: new Date().toISOString(), code: b.scene!.code, built: b.scene!.built, seconds: b.seconds, controls: b.scene!.controls, cues: b.scene!.cues, by: b.scene!.by, world: b.scene!.world, start: b.scene!.start, cast: b.scene!.cast, window: b.scene!.window, oneTake: b.scene!.oneTake });
+const asVersion = (b: DirectedBeat, label: string): SceneVersion => ({ id: uid("sv"), label, at: new Date().toISOString(), code: b.scene!.code, built: b.scene!.built, seconds: b.seconds, controls: b.scene!.controls, cues: b.scene!.cues, by: b.scene!.by, world: b.scene!.world, start: b.scene!.start, cast: b.scene!.cast, window: b.scene!.window, oneTake: b.scene!.oneTake, plan: b.scene!.plan });
 /** Put the scene the beat has now on its list of earlier attempts. */
 export const keepVersion = (b: DirectedBeat, label: string): SceneVersion[] => (b.scene ? [asVersion(b, label), ...b.scene.versions].slice(0, MAX_VERSIONS) : []);
 
@@ -106,9 +109,9 @@ export const keepVersion = (b: DirectedBeat, label: string): SceneVersion[] => (
  * Build or change one beat. `change` is the user's instruction; without it the beat is written from its
  * plan. A locked beat is refused. Nothing is saved until an attempt has run and been measured.
  */
-async function buildOne(projectId: string, beatId: string, change?: string): Promise<{ offline: boolean; missed: number }> {
+async function buildOne(projectId: string, beatId: string, change?: string, fromWords = false): Promise<{ offline: boolean; missed: number }> {
   const first = beatOf(project(projectId), beatId);
-  if (first.status === "approved") throw new Error("This beat is approved. Unlock it to change it.");
+  if (first.status === "approved") throw new Error("This shot is approved. Unlock it to change it.");
   await ensureSet(projectId, first.environmentId);
   const p = project(projectId);
   const b = beatOf(p, beatId);
@@ -118,13 +121,17 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
   const set = setCodeFor(p, b);
   const brief = beatBrief(p, b);
   const pictures = worldPictures(p, b);
+  const plan = planSnapshot(b);
   const reviews: SceneReview[] = [];
   let best: Attempt | undefined;
   let code = change ? b.scene?.code : undefined;
   let ask = change ? `The director asks: ${change}` : undefined;
+  let rewritten: { line: string; text: string }[] = [];
   let offline = false;
   let trouble = "";
   let repairs = 0;
+  /** What the best attempt still gets wrong. */
+  let open: string[] = [];
 
   // Stopped after an attempt that runs: a new beat keeps it. A change is dropped, so the beat stays as it was.
   const halt = () => {
@@ -136,7 +143,7 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
   for (let round = 1; round <= MAX_ROUNDS + (best?.measured.problems.length ? 1 : 0); ) {
     if (halt()) break;
     say(round === 1 ? (change ? "Changing the scene" : "Writing the scene") : `Fixing, round ${round} of ${Math.max(round, MAX_ROUNDS)}`);
-    const w = await api<{ offline: boolean; code?: string }>("/api/ai/scene", { mode: "write", brief, set, pictures, ...(code ? { code, change: ask } : {}) }).catch((e: unknown) => {
+    const w = await api<{ offline: boolean; code?: string; words?: { line: string; text: string }[] }>("/api/ai/scene", { mode: "write", brief, set, pictures, ...(code ? { code, change: ask } : {}), ...(change && !fromWords && round === 1 ? { lines: lines(b) } : {}) }).catch((e: unknown) => {
       // A later round failing must not lose a scene that already runs.
       if (best) return { offline: false, code: undefined };
       throw e;
@@ -144,6 +151,7 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
     offline = w.offline;
     if (!w.code) break;
     code = w.code;
+    if (change && !fromWords && round === 1 && w.words?.length) rewritten = w.words;
     if (halt()) break;
     say("Playing and measuring it");
     const spec = specFor(p, b, { ...basis, code, built: b.seconds, controls: change ? b.scene?.controls : undefined });
@@ -162,29 +170,39 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
     say("Reviewing the frames");
     const sheet = await sheetScene(specKey(spec), spec);
     if (halt()) break;
-    const v = await api<{ offline: boolean; passed?: string[]; missed?: string[]; fix?: string }>("/api/ai/scene", { mode: "review", brief: `${planWords(p, b)}${change ? `\nThe director just asked: ${change}` : ""}`, numbers: reportWords(b, report, measured, names).slice(0, 12_000), pictures: [sheet.strip, sheet.top] }).catch(() => null);
-    const missed = [...new Set([...found, ...(v?.missed ?? [])])].slice(0, 12);
-    const review: SceneReview = { round, passed: (v?.passed ?? []).slice(0, 12), missed };
+    const v = await api<{ offline: boolean; passed?: string[]; missed?: string[]; fix?: string; beats?: { beat: string; good: string[]; fix: string[] }[] }>("/api/ai/scene", { mode: "review", brief: `${planWords(p, b)}${change ? `\nThe director just asked: ${change}` : ""}`, numbers: reportWords(b, report, measured, names).slice(0, 12_000), pictures: [sheet.strip, sheet.top] }).catch(() => null);
+    // The cross-check: what was measured, then what the reviewer saw, on the beat it belongs to.
+    const checks = structuredClone(measured.checks);
+    for (const r of v?.beats ?? []) {
+      const c = checks[r.beat.trim()];
+      if (!c) continue;
+      c.good = [...new Set([...c.good, ...r.good])].slice(0, 6);
+      c.fix = [...new Set([...c.fix, ...r.fix])].slice(0, 5);
+    }
+    const craft = craftWords(b, checks, names);
+    const missed = [...new Set([...found, ...(v?.missed ?? []), ...craft])].slice(0, 16);
+    const review: SceneReview = { round, passed: (v?.passed ?? []).slice(0, 12), missed: missed.filter((m) => !craft.includes(m)) };
     reviews.push(review);
     // Broken physics or framing weighs more than an unmet wish.
-    const score = -(measured.problems.length * 3 + measured.differs.length * 2 + (v?.missed?.length ?? 0));
-    if (!best || score > best.score) best = { code, report, measured, review, score };
+    const score = -(measured.problems.length * 3 + measured.differs.length * 2 + (v?.missed?.length ?? 0) + craft.length);
+    if (!best || score > best.score) best = { code, report, measured, review, checks, score };
+    if (best.review === review) open = missed;
     if (!missed.length) break;
     code = best.code;
-    ask = `The review of the current code found:\n- ${best.review.missed.join("\n- ")}\n${v?.fix && best.review === review ? `Suggested fix: ${v.fix}` : ""}${change ? `\nKeep the director's change: ${change}` : ""}`;
+    ask = `The review of the current code found:\n- ${open.join("\n- ")}\n${v?.fix && best.review === review ? `Suggested fix: ${v.fix}` : ""}${change ? `\nKeep the director's change: ${change}` : ""}`;
     round++;
   }
 
   if (!best) {
-    if (change && !offline) throw new Error(trouble ? `The changed scene did not run (${trouble}), so the beat was left as it was.` : "The change did not come back, so the beat was left as it was.");
-    if (change) throw new Error("Changing a beat by prompt needs OPENAI_API_KEY in the app's settings. You can still adjust it with the sliders and timing.");
+    if (change && !offline) throw new Error(trouble ? `The changed scene did not run (${trouble}), so the shot was left as it was.` : "The change did not come back, so the shot was left as it was.");
+    if (change) throw new Error("Changing a shot by words needs OPENAI_API_KEY in the app's settings. You can still adjust it with the sliders and timing.");
     // No AI, or nothing it wrote would run: stage the plan plainly instead of leaving a hole.
     const draft = draftScene(b, basis.cast.filter((c) => b.who.includes(c.id)));
     const spec = specFor(p, b, { ...basis, code: draft, built: b.seconds });
     const report = await reportScene(specKey(spec), spec);
     const measured = measureScene(b, report, names);
     const missed = [...measured.problems, ...measured.differs, ...(trouble ? [`The AI's scene did not run (${trouble}); this is a plain draft.`] : [])];
-    best = { code: draft, report, measured, review: { round: 1, passed: [], missed }, score: 0 };
+    best = { code: draft, report, measured, review: { round: 1, passed: [], missed }, checks: measured.checks, score: 0 };
     reviews.push(best.review);
   }
 
@@ -201,15 +219,21 @@ async function buildOne(projectId: string, beatId: string, change?: string): Pro
       ...basis,
       controls: done.report.controls,
       cues: {},
+      plan,
       problems: done.measured.problems,
+      measuredNotes: Object.values(done.measured.checks).flatMap((c) => c.fix),
       review: [...reviews.filter((r) => r !== done.review), done.review],
-      versions: keepVersion(x, change ? `Before “${change.slice(0, 50)}”` : "Before the rebuild"),
+      versions: keepVersion(x, fromWords ? "Before the new words" : change ? `Before “${change.slice(0, 50)}”` : "Before the rebuild"),
       end: done.report.end,
     };
+    if (rewritten.length) rewrite(x, rewritten, plan);
     x.measured = done.measured.clips;
+    x.checks = done.checks;
+    // The scene may place a beat a little earlier or later than planned: the words show when it really happens.
+    for (const a of x.acts ?? []) if (done.checks[a.id]?.linked) Object.assign(a, { start: done.checks[a.id].from, end: done.checks[a.id].to });
     x.seen = seenOf(done.report);
   });
-  return { offline, missed: done.review.missed.length };
+  return { offline, missed: done.review.missed.length + Object.values(done.checks).reduce((n, c) => n + c.fix.length, 0) };
 }
 
 /** Bring back an earlier attempt. The one shown now takes its place on the list. */
@@ -219,8 +243,8 @@ export async function restoreScene(projectId: string, beatId: string, versionId:
     const v = b?.scene?.versions.find((x) => x.id === versionId);
     if (!b?.scene || !v || b.status === "approved") return;
     const versions = [asVersion(b, "Before going back"), ...b.scene.versions.filter((x) => x.id !== versionId)].slice(0, MAX_VERSIONS);
-    b.scene = { code: v.code, by: v.by, built: v.built, window: v.window, world: v.world, start: v.start, cast: v.cast, controls: v.controls, cues: v.cues, review: [], versions, oneTake: v.oneTake ?? (plansCut(b.camera.move) ? undefined : true) };
-    b.seconds = Math.max(v.seconds, shortest(b));
+    b.scene = { code: v.code, by: v.by, built: v.built, window: v.window, world: v.world, start: v.start, cast: v.cast, controls: v.controls, cues: v.cues, review: [], versions, plan: v.plan, oneTake: v.oneTake ?? (plansCut(b.camera.move) ? undefined : true) };
+    stretch(b, Math.max(v.seconds, shortest(b)));
   });
   await remeasure(projectId, beatId);
 }
@@ -242,6 +266,10 @@ export async function remeasure(projectId: string, beatId: string): Promise<void
       const x = d.directed?.find((y) => y.id === beatId);
       if (!x?.scene) return;
       x.measured = m.clips;
+      // What the reviewer saw by eye still holds; what was measured is measured again.
+      const old = (n: string) => !x.scene?.measuredNotes?.includes(n);
+      x.checks = Object.fromEntries(Object.entries(m.checks).map(([k, c]) => [k, { ...c, fix: [...c.fix, ...(x.checks?.[k]?.fix ?? []).filter((n) => old(n) && !c.fix.includes(n))], good: [...new Set([...c.good, ...(x.checks?.[k]?.good ?? []).filter((g) => !MEASURED_GOOD.includes(g))])] }]));
+      x.scene.measuredNotes = Object.values(m.checks).flatMap((c) => c.fix);
       x.seen = seenOf(report);
       x.scene.end = report.end;
       x.scene.problems = m.problems;
@@ -252,8 +280,42 @@ export async function remeasure(projectId: string, beatId: string): Promise<void
   );
 }
 
+/** The words of a shot changed: change its scene to match, and nothing else. A plain draft is written again. */
+export async function applyWords(projectId: string, beatId: string) {
+  const b = beatOf(project(projectId), beatId);
+  const list = planChanges(b);
+  if (!b.scene || b.scene.by === "draft") return buildBeats(projectId, [beatId]);
+  return buildBeats(projectId, [beatId], `The director changed these words of the plan. Make the scene match them exactly, and leave everything else as it is:\n- ${list.join("\n- ")}`.slice(0, 6000), true);
+}
+
+/** The plan's lines by name, for a change by prompt to keep true. */
+const lines = (b: DirectedBeat) =>
+  Object.entries(planSnapshot(b))
+    .filter(([k, v]) => v && !/^b\d+\.(time|who)$/.test(k))
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n")
+    .slice(0, 14_000);
+
+/** A change by prompt rewrote some lines. A line the user edited meanwhile is theirs. */
+function rewrite(b: DirectedBeat, list: { line: string; text: string }[], plan: Record<string, string>) {
+  const now = planSnapshot(b);
+  for (const { line, text } of list) {
+    const key = line.trim();
+    const words = text.trim();
+    if (!words || !(key in plan) || now[key] !== plan[key]) continue;
+    const [id, field] = key.split(".");
+    const a = b.acts?.find((x) => x.id === id);
+    const f = ACT_FIELDS.find((x) => x.key === field)?.key;
+    if (a && f) a[f] = words;
+    else if (!a && SHOT_PATHS.includes(key)) setField(b, key, words);
+    else continue;
+    plan[key] = words;
+  }
+  syncShot(b);
+}
+
 /** Build beats one after another, in film order, so each can start where the one before ends. */
-export async function buildBeats(projectId: string, ids: string[], change?: string): Promise<{ built: number; offline: boolean; missed: number; error?: string }> {
+export async function buildBeats(projectId: string, ids: string[], change?: string, fromWords = false): Promise<{ built: number; offline: boolean; missed: number; error?: string }> {
   if (useBuild.getState().projectId) throw new Error("A scene is already being built.");
   const p = project(projectId);
   const order = (p.directed ?? []).map((b) => b.id).filter((id) => ids.includes(id));
@@ -262,10 +324,10 @@ export async function buildBeats(projectId: string, ids: string[], change?: stri
   let offline = false;
   useBuild.setState({ projectId, beatId: null, step: "Getting ready", at: 0, of: order.length, stop: false });
   try {
-    await saveVersion(projectId, change ? "Before changing a beat" : order.length > 1 ? "Before building the scenes" : "Before building a beat");
+    await saveVersion(projectId, change ? "Before changing a shot" : order.length > 1 ? "Before building the scenes" : "Before building a shot");
     for (const [i, id] of order.entries()) {
       useBuild.setState({ beatId: id, at: i + 1 });
-      const r = await buildOne(projectId, id, change);
+      const r = await buildOne(projectId, id, change, fromWords);
       built++;
       missed += r.missed;
       offline ||= r.offline;

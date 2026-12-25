@@ -171,37 +171,51 @@ export const PathAI = z.object({
   reasoning: z.string(),
 });
 
-/* Director's breakdown: open wording in every field, never a list to pick from. */
+/* Director's breakdown: scene → shot → beat, with open wording in every field, never a list to pick from. */
 const Words = (d: string) => z.string().describe(d);
+const ActAI = z.object({
+  who: Words("the id of the character, or the plain name of the object, that does it"),
+  start: z.number().describe("seconds from the start of the shot"),
+  end: z.number(),
+  intent: Words("why it moves and how that feels; decide this first, because it changes everything below"),
+  action: Words("one action: the verb and its end state, such as 'Jumps, lands in a crouch'"),
+  from: Words("the pose and place it starts in, clear enough to draw"),
+  to: Words("the pose and place it ends in"),
+  path: Words("the shape of the travel (arc, straight line, zigzag, spiral, settle) with distances and heights in metres, or 'Stays in place'"),
+  spacing: Words("how speed changes along it: ease in, ease out, constant, or a snap with a hold"),
+  weight: Words("heavy or light, the wind-up, where the force starts, the impact"),
+  secondary: Words("which loose parts lag or trail and how they settle, or 'None'"),
+  contact: Words("what it touches and what that does to both"),
+  cues: Words("effects and sounds set off at this moment, or 'None'"),
+});
 export const BreakdownAI = z.object({
-  beats: z.array(
+  shots: z.array(
     z.object({
       scriptBeat: z.string().describe("the id of the script beat it comes from"),
       environment: z.string().describe("the environment id"),
-      purpose: Words("why the film needs this beat, and what the audience should feel or learn"),
-      intent: Words("what the character wants right now"),
+      purpose: Words("why the film needs this shot, and what the audience should feel or learn"),
       emotion: z.string(),
-      who: z.array(z.string()).describe("ids of the characters in the beat, the one the beat is about first"),
-      action: Words("one action, present tense, physical and exact"),
-      startPose: z.string(),
-      endPose: z.string(),
+      who: z.array(z.string()).describe("ids of the characters in the shot, the one the shot is about first"),
+      action: Words("everything that happens in the shot, in one or two exact sentences, present tense"),
+      beats: z.array(ActAI).describe("the actions in this shot, in order: one row for each thing each subject does, objects that move included"),
       eyeline: Words("who or what they look at"),
       seconds: z.number().describe("1 to 12"),
-      path: Words("where they travel, with distances and heights in metres, or 'Stays in place'"),
-      speed: Words("timing and changes of speed"),
-      weight: Words("anticipation, weight and follow-through"),
-      staging: z.object({ world: Words("where in the place, relative to its landmarks"), screenStart: Words("where in the frame it starts: left, centre, right, upper, lower, off-screen"), screenEnd: z.string(), direction: Words("direction of travel across the frame") }),
-      camera: z.object({ size: z.string(), angle: z.string(), height: z.string(), lens: Words("in mm"), move: z.string(), follows: z.string() }),
-      cut: z.object({ reason: Words("why it cuts here, into this beat"), transition: z.string(), mustMatch: Words("what must match across the cut") }),
+      staging: z.object({ world: Words("where in the place, relative to its landmarks"), screenStart: Words("where in the frame it starts: left, centre, right, upper, lower, off-screen"), screenEnd: z.string(), direction: Words("direction of travel across the frame"), depth: Words("foreground, midground or background, and whether it comes nearer or goes away"), facing: Words("which way the body faces, seen from the camera") }),
+      camera: z.object({ size: z.string(), angle: z.string(), height: z.string(), lens: Words("in mm"), move: z.string(), follows: z.string(), timing: Words("whether the camera leads, follows or lags the subject, by how much, and how it eases and settles") }),
+      cut: z.object({ reason: Words("why it cuts here, into this shot"), point: Words("the exact moment in the action that the cut into this shot lands on"), transition: z.string(), mustMatch: Words("what must match across the cut") }),
       surroundings: Words("contact with objects, light, effects"),
       sound: Words("sound effects, music cue or silence; not the spoken lines"),
       overlay: Words('what the app draws on top: the exact words to show in double quotes, then "title", "caption" or "label", then the name of the character it is pinned to if any, such as "Fulcrum" label pinned to Ada. Lessons need one for each key term, the first time it is said. Empty if none'),
-      lines: z.array(z.object({ who: z.string(), text: z.string(), delivery: z.string() })).describe("the script's spoken lines in this beat, word for word"),
+      lines: z.array(z.object({ who: z.string(), text: z.string(), delivery: z.string() })).describe("the script's spoken lines in this shot, word for word"),
       assumed: z.array(z.string()).describe("names of the fields you had to guess because the script does not say, such as 'camera.lens' or 'surroundings'"),
     }),
   ),
 });
 export type BreakdownAI = z.infer<typeof BreakdownAI>;
+/** The breakdown's second look: only the lines that change. */
+export const BreakdownFixAI = z.object({
+  changes: z.array(z.object({ shot: z.string().describe("the shot's name, such as 'S2'"), beat: z.string().describe("the beat's id, such as 'b1'; empty for the shot's own line"), field: z.string().describe("the name of the line as given"), value: z.string().describe("the new words; seconds as a plain number") })),
+});
 
 /* World: text for every card */
 export const WorldAI = z.object({
@@ -238,7 +252,10 @@ export type WorldAI = z.infer<typeof WorldAI>;
 
 /* Scene engine */
 export const SceneCodeAI = z.object({ code: Words("the body of the scene function, plain JavaScript, no markdown"), notes: Words("one sentence on what changed or what could not be done") });
+/** A change by prompt also rewrites the plan's lines that it makes untrue. */
+export const BeatCodeAI = SceneCodeAI.extend({ words: z.array(z.object({ line: Words("the name of the plan line, exactly as listed"), text: Words("its new words") })).describe("plan lines the change makes untrue, rewritten; empty when none") });
 export const SceneReviewAI = z.object({
+  beats: z.array(z.object({ beat: z.string().describe("the beat's id"), good: z.array(z.string()).describe("parts of the animation standard you can see it meet, 1 to 3 words each"), fix: z.array(z.string()).describe("where it breaks the standard: what is seen, and what it should do") })).describe("the cross-check: one row for every beat in the plan"),
   passed: z.array(z.string()).describe("parts of the plan the frames and numbers show, a few words each"),
   missed: z.array(z.string()).describe("parts that are wrong or not visible, each with the time and what is seen instead"),
   fix: Words("what to change in the code, concretely; empty when nothing was missed"),

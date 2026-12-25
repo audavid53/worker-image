@@ -16,6 +16,7 @@ import {
   Copy,
   Cube,
   FilmStrip,
+  ListBullets,
   Lock,
   LockOpen,
   MagicWand,
@@ -37,10 +38,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { planChanges } from "@/lib/acts";
 import { beatSpans, filmLength, r2, spanAt } from "@/lib/directed";
 import { useEditor } from "@/lib/editor-store";
 import { BEAT_LABEL, copyOverlay, editOverlay, filmOverlays, freeSpot, newOverlay, planLabel, repin } from "@/lib/overlay";
-import { buildBeats, remeasure, restoreScene, useBuild } from "@/lib/scene/build";
+import { applyWords, buildBeats, remeasure, restoreScene, useBuild } from "@/lib/scene/build";
 import { facingName } from "@/lib/scene/measure";
 import { deleteBeat, duplicateBeat, fromCode, MAX_BEAT, setControl, setCue, setLineAt, setLocked, setSeconds, shortest, splitBeat } from "@/lib/scene/ops";
 import { staleness } from "@/lib/scene/spec";
@@ -48,7 +50,7 @@ import { aspectRatio } from "@/lib/scene-state";
 import { useProjects } from "@/lib/store";
 import type { DirectedBeat, MeasuredClip, OverlayClip, Project, TextItem } from "@/lib/types";
 import { cn, formatTime, uid } from "@/lib/utils";
-import { BeatFields } from "../breakdown/beat-fields";
+import { ShotWords } from "../breakdown/shot-words";
 import { FitFrame } from "../fit-frame";
 import { HistoryControls } from "../history-controls";
 import { usePlayback } from "../phases/timeline-phase";
@@ -61,7 +63,7 @@ import { BeatAudio } from "./beat-audio";
 import { SceneCanvas } from "./scene-canvas";
 
 type Tab = "2d" | "3d" | "camera" | "audio";
-type Panel = "overlay" | "prompt" | "adjust" | "timing" | "versions" | "clip" | null;
+type Panel = "words" | "overlay" | "prompt" | "adjust" | "timing" | "versions" | "clip" | null;
 const TABS: { id: Tab; label: string; icon: Tool["icon"] }[] = [
   { id: "2d", label: "2D", icon: TextAa },
   { id: "3d", label: "3D", icon: Cube },
@@ -109,7 +111,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
     return (
       <div className="grid h-dvh place-items-center p-6 text-center">
         <div>
-          <p className="font-bold">There are no beats yet.</p>
+          <p className="font-bold">There are no shots yet.</p>
           <p className="mt-1 text-sm text-muted-foreground">Break the script down in Story first.</p>
           <Button className="mt-4" onClick={onClose}>
             Back to the stages
@@ -132,14 +134,14 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
     setT(s.start);
   };
 
-  const run = async (ids: string[], change?: string) => {
+  const run = async (ids: string[], change?: string, words = false) => {
     setPanel(null);
     setPlaying(false);
     try {
-      const r = await buildBeats(project.id, ids, change);
+      const r = await (words ? applyWords(project.id, ids[0]) : buildBeats(project.id, ids, change));
       if (r.error) toast(r.built ? `${r.built} of ${ids.length} built. ${r.error}` : r.error, "error");
       else if (r.offline) toast("Plain draft scenes built from the plan. The AI scene writer needs OPENAI_API_KEY in the app's settings.");
-      else toast(r.missed ? `Done. ${r.missed} thing${r.missed > 1 ? "s" : ""} still differ${r.missed > 1 ? "" : "s"} from the plan; they are marked.` : "Done. Everything in the plan was seen.", "success");
+      else toast(r.missed ? `Done. ${r.missed} thing${r.missed > 1 ? "s" : ""} could be better. See Words or Prompt.` : "Done. It matches the plan and the animation standard.", "success");
     } catch (e) {
       toast(e instanceof Error ? e.message : "The scene could not be built", "error");
     }
@@ -158,7 +160,9 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
   const planned = planLabel(beat, Object.fromEntries(project.characters.map((c) => [c.id, c.name]))).filter((x) => !beat.overlays?.some((c) => c.label === x.label));
   const picked = clips.find((c) => c.id === clip);
   const stale = staleness(project, beat);
-  const missed = beat.scene?.review.at(-1)?.missed ?? [];
+  const craft = (beat.acts ?? []).flatMap((a) => (beat.checks?.[a.id]?.fix ?? []).map((f) => `${project.characters.find((c) => c.id === a.who)?.name ?? a.who}, “${a.action}”: ${f}`));
+  const missed = [...(beat.scene?.review.at(-1)?.missed ?? []), ...craft];
+  const changed = planChanges(beat);
 
   const local = Math.min(beat.seconds, Math.max(0, t - span.start));
   /** Labels sit on top of the scene, so they can be changed on an approved beat too. */
@@ -206,6 +210,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
         { id: "box", label: "Box", icon: Square, onClick: () => (setPlaying(false), setPanel(null), setDraw({ tool: "box" })) },
       ];
   const tools: Tool[] = tab === "2d" ? marks : [
+    { id: "words", label: "Words", icon: ListBullets, active: panel === "words", onClick: () => toggle("words") },
     { id: "prompt", label: "Prompt", icon: Sparkle, active: panel === "prompt", onClick: () => toggle("prompt") },
     { id: "adjust", label: "Adjust", icon: SlidersHorizontal, active: panel === "adjust", onClick: () => toggle("adjust") },
     { id: "timing", label: "Timing", icon: Timer, active: panel === "timing", onClick: () => toggle("timing") },
@@ -248,7 +253,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[15px] font-extrabold leading-tight">{project.script.find((s) => s.id === beat.scriptBeatId)?.title ?? "Direct"}</h1>
           <p className="flex items-center gap-1 text-xs font-semibold text-muted-foreground">
-            Beat {span.index + 1} of {spans.length}
+            Shot {span.index + 1} of {spans.length}
             {locked ? <Lock weight="fill" className="size-3.5 text-brand-700" aria-label="Approved" /> : null}
           </p>
         </div>
@@ -275,7 +280,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
           <div className="absolute inset-x-3 top-3 flex items-center gap-2 rounded-2xl bg-[#16210c]/90 py-2 pl-3 pr-2 text-white" role="status">
             <CircleNotch weight="bold" className="size-5 shrink-0 animate-spin" />
             <span className="min-w-0 flex-1 text-[13px] font-semibold leading-tight">
-              {build.of > 1 ? `Beat ${build.at} of ${build.of}. ` : ""}
+              {build.of > 1 ? `Shot ${build.at} of ${build.of}. ` : ""}
               {build.stop ? "Stopping…" : `${build.step}…`}
             </span>
             <button onClick={() => useBuild.setState({ stop: true })} disabled={build.stop} className="flex h-9 items-center gap-1 rounded-xl bg-white/15 px-3 text-xs font-bold disabled:opacity-50">
@@ -287,7 +292,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
         ) : null}
         <div className={cn("absolute inset-x-0 bottom-2.5 flex justify-center", draw && "hidden")}>
           <div className="flex items-center gap-1 rounded-full bg-black/60 p-1 text-white">
-            <button onClick={() => goBeat(span.index - 1)} disabled={span.index === 0} aria-label="Previous beat" className="grid size-9 place-items-center rounded-full active:scale-90 disabled:opacity-35">
+            <button onClick={() => goBeat(span.index - 1)} disabled={span.index === 0} aria-label="Previous shot" className="grid size-9 place-items-center rounded-full active:scale-90 disabled:opacity-35">
               <CaretLeft weight="bold" className="size-4" />
             </button>
             <button
@@ -304,7 +309,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
             <span className="px-1.5 text-xs font-semibold tabular-nums">
               {(t - span.start).toFixed(1)} / {beat.seconds.toFixed(1)} s
             </span>
-            <button onClick={() => goBeat(span.index + 1)} disabled={span.index >= spans.length - 1} aria-label="Next beat" className="grid size-9 place-items-center rounded-full active:scale-90 disabled:opacity-35">
+            <button onClick={() => goBeat(span.index + 1)} disabled={span.index >= spans.length - 1} aria-label="Next shot" className="grid size-9 place-items-center rounded-full active:scale-90 disabled:opacity-35">
               <CaretRight weight="bold" className="size-4" />
             </button>
           </div>
@@ -329,7 +334,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
           seconds={beat.seconds}
           selected={clip ?? undefined}
           onSelect={(c) => (setClip(c.id), setPanel(beat.overlays?.some((x) => x.id === c.id) ? "overlay" : "clip"))}
-          empty={!beat.scene ? "Build the scene to see what happens and when." : tab === "2d" ? "Nothing is on top of this beat. Add a label, or sketch what the scene should show." : "Nothing here in this beat."}
+          empty={!beat.scene ? "Build the scene to see what happens and when." : tab === "2d" ? "Nothing is on top of this shot. Add a label, or sketch what the scene should show." : "Nothing here in this shot."}
         >
           {tab === "2d" && planned.length && !panel ? (
             <Button variant="soft" className="mt-2" onClick={() => planned.forEach((c) => addOverlay(c, false))}>
@@ -338,7 +343,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
           ) : null}
           {tab === "audio" && !panel ? <BeatAudio project={project} beat={beat} /> : null}
         </BeatLanes>
-        <ToolPanel open={!!panel} title={panel === "overlay" ? (drawn ? overlayName(drawn) : "On top") : panel === "clip" ? (picked?.label ?? "Clip") : panel === "prompt" ? "Change this beat" : panel === "adjust" ? "Adjust" : panel === "timing" ? "Timing" : "Versions of this beat"} onClose={() => setPanel(null)}>
+        <ToolPanel open={!!panel} title={panel === "overlay" ? (drawn ? overlayName(drawn) : "On top") : panel === "clip" ? (picked?.label ?? "Clip") : panel === "prompt" ? "Change this shot" : panel === "words" ? "The shot in words" : panel === "adjust" ? "Adjust" : panel === "timing" ? "Timing" : "Versions of this shot"} onClose={() => setPanel(null)}>
           {locked && panel !== "clip" && panel !== "overlay" ? (
             <p className="mb-3 flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-900">
               <Lock weight="fill" className="size-4 shrink-0" /> Approved and locked. Unlock it under More to change it.
@@ -373,12 +378,22 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
                     <Range key={c.id} label={c.label} min={c.min} max={c.max} step={(c.max - c.min) / 100} value={c.value} onChange={(v) => edit((d, id) => setControl(d, id, c.id, v))} />
                   ))}
                 </fieldset>
-              ) : null}
-              <div>
-                <p className="mb-3 text-sm text-muted-foreground">The plan for this beat. After changing it, use Prompt to rebuild the scene from it.</p>
-                <BeatFields project={project} beat={beat} />
-              </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">This scene has no sliders. Change it with Words or Prompt.</p>
+              )}
             </div>
+          ) : null}
+          {panel === "words" ? (
+            <>
+              <ShotWords key={beat.id} project={project} beat={beat} at={local} onTime={edit} />
+              {locked || (!changed.length && beat.scene) ? null : (
+                <div className="sticky -bottom-4 -mx-4 -mb-4 mt-2 border-t border-border bg-white px-4 pb-3 pt-2.5">
+                  <Button variant="primary" className="h-12 w-full" disabled={!!build.projectId} onClick={() => run([beat.id], undefined, true)}>
+                    <Sparkle weight="fill" /> {!beat.scene ? "Build this shot" : `Use ${changed.length} changed ${changed.length === 1 ? "line" : "lines"} in this shot`}
+                  </Button>
+                </div>
+              )}
+            </>
           ) : null}
           {panel === "timing" ? <TimingPanel beat={beat} locked={locked} edit={edit} /> : null}
           {panel === "versions" ? (
@@ -396,7 +411,7 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
                   </li>
                 ))
               ) : (
-                <li className="py-3 text-sm text-muted-foreground">Every AI change to this beat is kept here, so you can go back.</li>
+                <li className="py-3 text-sm text-muted-foreground">Every AI change to this shot is kept here, so you can go back.</li>
               )}
             </ul>
           ) : null}
@@ -421,16 +436,16 @@ export function SceneEditor({ project, onClose, onDone }: { project: Project; on
         <div className="px-3 pb-2">
           {unbuilt.length ? (
             <Button variant="primary" className="h-12 w-full" disabled={!!build.projectId} onClick={() => run(unbuilt)}>
-              <MagicWand weight="fill" /> {here ? "Building…" : unbuilt.length === spans.length ? "Build the animatic" : `Build ${unbuilt.length} beat${unbuilt.length > 1 ? "s" : ""}`}
+              <MagicWand weight="fill" /> {here ? "Building…" : unbuilt.length === spans.length ? "Build the animatic" : `Build ${unbuilt.length} shot${unbuilt.length > 1 ? "s" : ""}`}
             </Button>
           ) : open.length ? (
             locked ? (
               <Button variant="primary" className="h-12 w-full" onClick={() => goBeat(open[0].index)}>
-                Next beat to approve <ArrowRight weight="bold" />
+                Next shot to approve <ArrowRight weight="bold" />
               </Button>
             ) : (
               <Button variant="primary" className="h-12 w-full" disabled={here} onClick={approve}>
-                <CheckCircle weight="fill" /> Approve beat {span.index + 1}
+                <CheckCircle weight="fill" /> Approve shot {span.index + 1}
               </Button>
             )
           ) : (
@@ -500,13 +515,13 @@ function BeatStrip({ spans, current, building, onPick }: { spans: ReturnType<typ
   return (
     <ol ref={ref} className="no-scrollbar relative flex shrink-0 gap-1.5 overflow-x-auto px-3 py-2">
       {spans.map(({ beat: b, index: i }) => {
-        const flagged = !!b.scene?.review.at(-1)?.missed.length;
+        const flagged = !!b.scene && (!!b.scene.review.at(-1)?.missed.length || Object.values(b.checks ?? {}).some((c) => c.fix.length));
         return (
           <li key={b.id}>
             <button
               onClick={() => onPick(i)}
               aria-current={i === current}
-              aria-label={`Beat ${i + 1}, ${b.status === "approved" ? "approved" : b.scene ? "built" : "not built"}`}
+              aria-label={`Shot ${i + 1}, ${b.status === "approved" ? "approved" : b.scene ? "built" : "not built"}`}
               className={cn("flex h-9 min-w-11 items-center justify-center gap-1 rounded-xl px-2 text-[13px] font-bold tabular-nums", i === current ? "bg-[#16210c] text-white" : b.scene ? "bg-white text-foreground" : "border border-dashed border-black/20 text-muted-foreground")}
             >
               {i + 1}
@@ -540,7 +555,7 @@ function PromptPanel({ beat, busy, missed, stale, onRun }: { beat: DirectedBeat;
   if (!beat.scene)
     return (
       <Button variant="primary" className="w-full" disabled={off} onClick={() => onRun()}>
-        <MagicWand weight="fill" /> Build this beat
+        <MagicWand weight="fill" /> Build this shot
       </Button>
     );
   return (
@@ -552,7 +567,7 @@ function PromptPanel({ beat, busy, missed, stale, onRun }: { beat: DirectedBeat;
       ) : null}
       {missed.length ? (
         <div>
-          <p className="text-sm font-bold">Differs from the plan</p>
+          <p className="text-sm font-bold">To put right</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-foreground/80">
             {missed.map((m) => (
               <li key={m}>{m}</li>
@@ -567,7 +582,7 @@ function PromptPanel({ beat, busy, missed, stale, onRun }: { beat: DirectedBeat;
       <div className="flex gap-2">
         {missed.length ? (
           <Button variant="soft" className="flex-1" disabled={off} onClick={() => onRun(`Put these right: ${missed.join("; ")}`)}>
-            Fix what differs
+            Fix these
           </Button>
         ) : null}
         <Button variant="secondary" className="flex-1" disabled={off} onClick={() => onRun()}>
@@ -594,7 +609,7 @@ function TimingPanel({ beat, locked, edit }: { beat: DirectedBeat; locked: boole
   const cues = (beat.measured ?? []).filter((c) => c.cue);
   return (
     <fieldset disabled={locked} className="space-y-4 disabled:opacity-60">
-      <Range label="Length of the beat" unit=" s" min={shortest(beat)} max={MAX_BEAT} step={0.1} value={beat.seconds} onChange={(v) => edit((d, id) => setSeconds(d, id, v))} />
+      <Range label="Length of the shot" unit=" s" min={shortest(beat)} max={MAX_BEAT} step={0.1} value={beat.seconds} onChange={(v) => edit((d, id) => setSeconds(d, id, v))} />
       {cues.map((c) => (
         <div key={c.id}>
           <p className="mb-1 text-sm font-bold">{c.label}</p>

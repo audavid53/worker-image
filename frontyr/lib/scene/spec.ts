@@ -67,7 +67,7 @@ export function staleness(p: Project, b: DirectedBeat): string[] {
   if (!b.scene) return [];
   const out: string[] = [];
   if (b.scene.world !== fingerprint(setCodeFor(p, b))) out.push("The set was rebuilt");
-  if (!sameState(b.scene.start, startState(p, b), b.who)) out.push("The beat before now ends somewhere else");
+  if (!sameState(b.scene.start, startState(p, b), b.who)) out.push("The shot before now ends somewhere else");
   if (fingerprint(b.scene.cast.filter((c) => b.who.includes(c.id))) !== fingerprint(castFor(p).filter((c) => b.who.includes(c.id)))) out.push("A character changed");
   return out;
 }

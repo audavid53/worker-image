@@ -93,7 +93,7 @@ export function SceneCanvas({ project }: { project: Project }) {
       <canvas ref={ref} data-scene="true" className="absolute inset-0 size-full" />
       {beat && !beat.scene ? (
         <div className="absolute inset-0 flex flex-col justify-end bg-[#eef3e8] p-4 pb-16 text-foreground">
-          <p className="text-xs font-bold text-muted-foreground">Beat {span!.index + 1}, not built yet</p>
+          <p className="text-xs font-bold text-muted-foreground">Shot {span!.index + 1}, not built yet</p>
           <p className="mt-1 line-clamp-6 text-[15px] font-semibold leading-snug">{beat.action}</p>
         </div>
       ) : null}

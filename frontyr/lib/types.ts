@@ -103,7 +103,42 @@ export interface DirectedLine {
   audio?: { source: "tts" | "upload" | "browser"; url?: string };
 }
 
+/** A beat inside a shot: one action by one subject. Seconds are from the start of the shot. */
+export interface Act {
+  /** "b1", "b2": also the name of its cue in the scene's code, so its timing can be moved without AI. */
+  id: string;
+  /** A character id, or the plain name of an object that moves. */
+  who: string;
+  start: number;
+  end: number;
+  intent: string;
+  action: string;
+  from: string;
+  to: string;
+  path: string;
+  spacing: string;
+  weight: string;
+  secondary: string;
+  contact: string;
+  cues: string;
+}
+
+/** One beat held against the animation standard, as it plays. */
+export interface BeatCheck {
+  good: string[];
+  fix: string[];
+  /** Its real seconds in the shot. */
+  from: number;
+  to: number;
+  /** The scene names this beat, so its timing can be moved without rebuilding. */
+  linked: boolean;
+}
+
+/** One shot: a continuous stretch of camera, with the beats that happen in it. */
 export interface DirectedBeat {
+  acts?: Act[];
+  /** By beat id, from the last time the scene was played. */
+  checks?: Record<string, BeatCheck>;
   id: string;
   /** The script beat and scene it comes from. */
   scriptBeatId: string;
@@ -121,9 +156,9 @@ export interface DirectedBeat {
   path: string;
   speed: string;
   weight: string;
-  staging: { world: string; screenStart: string; screenEnd: string; direction: string };
-  camera: { size: string; angle: string; height: string; lens: string; move: string; follows: string };
-  cut: { reason: string; transition: string; mustMatch: string };
+  staging: { world: string; screenStart: string; screenEnd: string; direction: string; depth?: string; facing?: string };
+  camera: { size: string; angle: string; height: string; lens: string; move: string; follows: string; timing?: string };
+  cut: { reason: string; point?: string; transition: string; mustMatch: string };
   surroundings: string;
   sound: string;
   soundAudio?: { source: "tts" | "upload" | "browser"; url?: string };
@@ -179,6 +214,7 @@ export interface SceneReview {
 
 /** One attempt at a beat: enough to bring it back exactly. */
 export interface SceneVersion {
+  plan?: Record<string, string>;
   oneTake?: true;
   id: string;
   label: string;
@@ -214,6 +250,10 @@ export interface BeatScene {
   versions: SceneVersion[];
   /** Played as one unbroken shot: camera snaps are smoothed out. Older scenes play as they always did. */
   oneTake?: true;
+  /** The words it was built from, to show what changed since. */
+  plan?: Record<string, string>;
+  /** Animation faults found by measuring, to replace when it is measured again. */
+  measuredNotes?: string[];
   /** Faults measured in the picture as it is now. */
   problems?: string[];
   /** Where everything stands on the last frame; the next beat starts here. */

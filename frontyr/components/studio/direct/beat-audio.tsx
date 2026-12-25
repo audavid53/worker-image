@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { r2 } from "@/lib/directed";
 import { remeasure } from "@/lib/scene/build";
+import { stretch } from "@/lib/scene/ops";
 import { useProjects } from "@/lib/store";
 import { useCredits } from "@/lib/use-credits";
 import type { DialogueClip, DirectedBeat, Project, SoundClip } from "@/lib/types";
@@ -31,7 +32,7 @@ export function fitLine(b: DirectedBeat, lineId: string, seconds: number) {
   const end = l.at + l.seconds;
   for (const o of b.lines) if (o !== l && o.at >= end - 0.05) o.at = r2(o.at + by);
   l.seconds = r2(seconds);
-  b.seconds = r2(Math.min(15, Math.max(b.seconds, ...b.lines.map((x) => x.at + x.seconds + 0.15))));
+  stretch(b, Math.min(15, Math.max(b.seconds, ...b.lines.map((x) => x.at + x.seconds + 0.15))));
 }
 
 export function BeatAudio({ project, beat }: { project: Project; beat: DirectedBeat }) {

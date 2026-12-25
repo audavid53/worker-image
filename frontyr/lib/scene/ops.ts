@@ -1,5 +1,6 @@
 // Direct edits to a beat that need no AI: length, cue timing, sliders, split, duplicate, restore, lock.
 // Every one of them refuses an approved beat, so a lock holds whatever the screen allows.
+import { scaleActs, tidyActs, trimPlan } from "../acts";
 import { r2 } from "../directed";
 import type { DirectedBeat, Project } from "../types";
 import { uid } from "../utils";
@@ -19,12 +20,19 @@ export const fromCode = (b: DirectedBeat, t: number) => {
   return ((t - a) * b.seconds) / (z - a);
 };
 
+/** Change a shot's length. Its scene stretches with it, and so do its beats. */
+export function stretch(b: DirectedBeat, seconds: number) {
+  const was = b.seconds;
+  b.seconds = r2(seconds);
+  if (b.seconds !== was) scaleActs(b, b.seconds / was);
+}
+
 /** A beat is never shorter than the lines said in it. */
 export const shortest = (b: DirectedBeat) => r2(Math.max(MIN_BEAT, ...b.lines.map((l) => l.at + l.seconds)));
 
 export function setSeconds(p: Project, id: string, seconds: number) {
   const b = open(p, id);
-  if (b) b.seconds = r2(Math.min(MAX_BEAT, Math.max(shortest(b), seconds)));
+  if (b) stretch(b, Math.min(MAX_BEAT, Math.max(shortest(b), seconds)));
 }
 
 /** Move what a cue names, in seconds of the beat. */
@@ -34,6 +42,21 @@ export function setCue(p: Project, id: string, cue: string, start: number, end: 
   const s = Math.min(b.seconds - 0.1, Math.max(0, start));
   const e = Math.min(b.seconds, Math.max(s + 0.1, end));
   b.scene.cues = { ...b.scene.cues, [cue]: [r2(toCode(b, s)), r2(toCode(b, e))] };
+  const a = b.acts?.find((x) => x.id === cue);
+  if (a) Object.assign(a, { start: r2(s), end: r2(e) });
+}
+
+/** Whether the scene can follow this beat's timing by itself. */
+export const timed = (b: DirectedBeat, act: string) => !!b.scene && (b.measured ?? []).some((c) => c.cue === act);
+
+/** Move a beat inside its shot. A scene that names the beat follows at once; otherwise the words change and wait. */
+export function setActTime(p: Project, id: string, act: string, start: number, end: number) {
+  const b = open(p, id);
+  const a = b?.acts?.find((x) => x.id === act);
+  if (!b || !a) return;
+  const s = r2(Math.min(b.seconds - 0.1, Math.max(0, start)));
+  Object.assign(a, { start: s, end: r2(Math.min(b.seconds, Math.max(s + 0.1, end))) });
+  if (timed(b, act)) setCue(p, id, act, a.start, a.end);
 }
 
 export function setControl(p: Project, id: string, control: string, value: number) {
@@ -62,9 +85,17 @@ export function splitBeat(p: Project, id: string, at: number): string | null {
   // Labels go with the half they are in; one across the cut plays in both.
   second.overlays = b.overlays?.filter((c) => c.end > at + 0.1).map((c) => ({ ...structuredClone(c), id: c.start < at ? uid("ov") : c.id, start: r2(Math.max(0, c.start - at)), end: r2(c.end - at), enter: c.start < at ? ("none" as const) : c.enter }));
   b.overlays = b.overlays?.filter((c) => c.start < at - 0.1).map((c) => ({ ...c, end: r2(Math.min(at, c.end)), exit: c.end > at + 0.1 ? ("none" as const) : c.exit }));
+  // Beats go with their half; one across the cut is in both, as it is in the picture.
+  second.acts = b.acts?.filter((a) => a.end > at + 0.05).map((a) => ({ ...structuredClone(a), start: r2(Math.max(0, a.start - at)), end: r2(a.end - at) }));
+  b.acts = b.acts?.filter((a) => a.start < at - 0.05).map((a) => ({ ...a, end: r2(Math.min(at, a.end)) }));
+  second.checks = undefined;
   second.startPose = b.endPose;
   b.lines = b.lines.filter((l) => l.at < at - 0.01);
   b.seconds = r2(at);
+  for (const half of [b, second]) {
+    tidyActs(half);
+    trimPlan(half);
+  }
   if (b.scene && second.scene) {
     b.scene.window = [a, mid];
     second.scene.window = [mid, z];

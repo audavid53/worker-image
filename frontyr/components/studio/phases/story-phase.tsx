@@ -10,7 +10,7 @@ import { beatSpans, filmLength, mergeBreakdown, missingFields, scriptKey } from 
 import { saveVersion, useProjects } from "@/lib/store";
 import type { DirectedBeat, Project } from "@/lib/types";
 import { cn, formatTime } from "@/lib/utils";
-import { BeatFields } from "../breakdown/beat-fields";
+import { ShotWords } from "../breakdown/shot-words";
 import { ScriptPhase } from "./script-phase";
 
 export type StoryTab = "script" | "breakdown";
@@ -60,8 +60,8 @@ function Breakdown({ project, busy }: { project: Project; busy: boolean }) {
   if (!spans.length)
     return (
       <div className="flex-1 px-5 pt-2">
-        <p className="text-[17px] font-bold leading-snug">{busy ? "Working out every beat…" : "The breakdown says exactly what each beat shows."}</p>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">Action, path, staging, camera and sound for every beat. You can change any of it, and guesses are marked so you can check them.</p>
+        <p className="text-[17px] font-bold leading-snug">{busy ? "Working out every shot…" : "The breakdown says exactly what each shot shows."}</p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">Each shot holds its beats, one action at a time, checked against animation practice. You can change any line, and guesses are marked.</p>
       </div>
     );
 
@@ -79,7 +79,7 @@ function Breakdown({ project, busy }: { project: Project; busy: boolean }) {
   return (
     <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6">
       <p className="px-1 pb-1 text-sm text-muted-foreground">
-        {spans.length} beats, {formatTime(filmLength(project), false)}
+        {spans.length} {spans.length === 1 ? "shot" : "shots"}, {spans.reduce((n, s) => n + (s.beat.acts?.length ?? 0), 0) || "no"} beats, {formatTime(filmLength(project), false)}
       </p>
       {project.script.map((s) => {
         const mine = spans.filter((x) => x.beat.scriptBeatId === s.id);
@@ -112,8 +112,8 @@ function Breakdown({ project, busy }: { project: Project; busy: boolean }) {
                       <CaretDown weight="bold" className={cn("mt-1 size-4 shrink-0 text-muted-foreground transition", isOpen && "rotate-180")} />
                     </button>
                     {isOpen ? (
-                      <div className="pb-4 pl-9">
-                        <BeatFields project={project} beat={b} />
+                      <div className="pb-4">
+                        <ShotWords project={project} beat={b} />
                         {b.status === "approved" ? null : (
                           <div className="mt-4 flex gap-2">
                             {b.assumed.length ? (
@@ -122,7 +122,7 @@ function Breakdown({ project, busy }: { project: Project; busy: boolean }) {
                               </Button>
                             ) : null}
                             <Button size="sm" variant="danger" onClick={() => update(project.id, (d) => void (d.directed = d.directed!.filter((x) => x.id !== b.id)))}>
-                              <Trash weight="fill" /> Delete beat
+                              <Trash weight="fill" /> Delete shot
                             </Button>
                           </div>
                         )}

@@ -318,7 +318,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
     // The animatic is filmed when it is needed: the first time, and again after it was changed.
     const words = videoMode === "words";
     if (!words && project.engine === "scenes" && beatSpans(project).some((b) => !b.beat.scene && b.start < s.end - 0.01 && b.end > s.start + 0.01)) {
-      toast("A beat in this sequence has no scene yet. Build it in Direct, or generate from words only.", "error");
+      toast("A shot in this sequence has no scene yet. Build it in Direct, or generate from words only.", "error");
       return false;
     }
     if (!words && !isCaptured(s)) {
@@ -328,7 +328,7 @@ export function VideoEditor({ project, onClose }: { project: Project; onClose: (
     }
     const jumps = cameraJumps(latest(), s);
     if (jumps.length && videoMode === "reference") {
-      toast(`The camera jumps inside beat ${jumps.join(" and ")}, and the video would copy that. Rebuild it in Direct first. Nothing was sent and no credits were used.`, "error");
+      toast(`The camera jumps inside shot ${jumps.join(" and ")}, and the video would copy that. Rebuild it in Direct first. Nothing was sent and no credits were used.`, "error");
       return false;
     }
     if (videoMode === "reference" && genInfo.video && genInfo.provider === "minimax" && s.previzH264 === false) {

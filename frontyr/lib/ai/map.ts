@@ -1,6 +1,7 @@
 // Map AI outputs onto the project model (pure; used by API routes and tests).
 import { planLabel } from "../overlay";
-import { FIELD_PATHS, layLines, setField } from "@/lib/directed";
+import { ACT_FIELDS, scaleActs, tidyActs } from "@/lib/acts";
+import { FIELD_PATHS, layLines, setField, SHOT_PATHS } from "@/lib/directed";
 import { buildTimeline, TRACK_COLORS } from "@/lib/build-timeline";
 import { shotLabel } from "@/lib/camera";
 import { BEAT_COLORS, CHARACTER_COLORS } from "@/lib/samples";
@@ -230,15 +231,23 @@ export function mapTimeline(ai: TimelineAI, project: Pick<Project, "script" | "c
 export function mapBreakdown(ai: BreakdownAI, p: Pick<Project, "script" | "characters" | "environments">, ids: string[]): DirectedBeat[] {
   const person = (k: string) => p.characters.find((c) => c.id === k || c.name.toLowerCase() === k.toLowerCase())?.id;
   const out: DirectedBeat[] = [];
-  for (const b of ai.beats) {
+  for (const b of ai.shots) {
     const src = p.script.find((s) => s.id === b.scriptBeat);
     if (!src || !ids.includes(src.id)) continue;
     const lines = b.lines.flatMap((l) => (person(l.who) && l.text.trim() ? [{ who: person(l.who)!, text: l.text.trim(), delivery: l.delivery }] : []));
     const laid = layLines(lines, Math.min(12, Math.max(0.8, r2(b.seconds) || 3)));
-    const { scriptBeat, environment, who, seconds, lines: _lines, assumed, ...text } = b;
+    const { scriptBeat, environment, who, seconds, lines: _lines, assumed, beats, ...text } = b;
     void [scriptBeat, seconds, _lines];
     const beat: DirectedBeat = {
       ...text,
+      // Read from the beats once those are in order.
+      intent: "",
+      startPose: "",
+      endPose: "",
+      path: "",
+      speed: "",
+      weight: "",
+      acts: beats.filter((a) => a.action.trim()).map((a, i) => ({ ...(Object.fromEntries(Object.entries(a).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v])) as typeof a), id: `b${i + 1}`, who: person(a.who) ?? a.who.trim() })),
       id: uid("db"),
       scriptBeatId: src.id,
       environmentId: p.environments.some((e) => e.id === environment) ? environment : (src.scenes[0]?.environmentId ?? ""),
@@ -249,13 +258,39 @@ export function mapBreakdown(ai: BreakdownAI, p: Pick<Project, "script" | "chara
       status: "draft",
     };
     // Normalise the text once, then record what was guessed (setField clears it).
-    for (const f of FIELD_PATHS) setField(beat, f, String(f.split(".").reduce((o: unknown, k) => (o as Record<string, unknown>)?.[k], b) ?? "").trim());
+    for (const f of SHOT_PATHS) setField(beat, f, String(f.split(".").reduce((o: unknown, k) => (o as Record<string, unknown>)?.[k], b) ?? "").trim());
+    // Beats timed for a longer shot than this one keep their share of it.
+    const asked = Math.max(0.1, ...beats.map((a) => a.end));
+    if (asked > beat.seconds + 0.01) scaleActs(beat, beat.seconds / asked);
+    tidyActs(beat);
     beat.overlays = planLabel(beat, Object.fromEntries(p.characters.map((c) => [c.id, c.name])));
     beat.assumed = assumed.filter((f) => FIELD_PATHS.includes(f));
     out.push(beat);
   }
   // A script beat with nothing directed would silently drop out of the film.
   return out;
+}
+
+/** Put the second look's changes in. Anything it names that does not exist is dropped. */
+export function applyFixes(shots: DirectedBeat[], changes: { shot: string; beat: string; field: string; value: string }[]) {
+  for (const c of changes) {
+    const b = shots[Number(c.shot.replace(/\D/g, "")) - 1];
+    if (!b) continue;
+    // The line may come back as it was listed: "b1.path".
+    const field = c.field.trim().replace(/^b\d+\./, "");
+    const a = b.acts?.find((x) => x.id === (/^b\d+(?=\.)/.exec(c.field.trim())?.[0] ?? c.beat.trim()));
+    const n = Number.parseFloat(c.value);
+    if (a && (field === "start" || field === "end")) {
+      if (Number.isFinite(n)) a[field] = n;
+    } else if (a) {
+      const f = ACT_FIELDS.find((x) => x.key === field)?.key;
+      if (f && c.value.trim()) a[f] = c.value.trim();
+    } else if (field === "seconds") {
+      const least = Math.max(0.8, ...b.lines.map((l) => l.at + l.seconds));
+      if (Number.isFinite(n)) b.seconds = r2(Math.min(15, Math.max(least, n)));
+    } else if (SHOT_PATHS.includes(field) && c.value.trim()) setField(b, field, c.value.trim());
+  }
+  for (const b of shots) tidyActs(b);
 }
 
 export function mapWorld(ai: WorldAI, p: Pick<Project, "style" | "characters" | "environments">): Pick<Project, "style" | "characters" | "environments"> {

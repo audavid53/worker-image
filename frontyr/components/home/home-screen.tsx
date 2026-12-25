@@ -13,7 +13,7 @@ import { PHASES, type PhaseId } from "@/lib/types";
 const STAGE_TEXT: Record<PhaseId, string> = {
   story: "Your idea becomes scenes, action and dialogue you can edit.",
   world: "Characters, places and one style, in words and pictures.",
-  direct: "Watch a 3D animatic and change any beat before you pay for video.",
+  direct: "Watch a 3D animatic and change any shot before you pay for video.",
   video: "Generate the video from the animatic, with exact titles drawn on top.",
 };
 

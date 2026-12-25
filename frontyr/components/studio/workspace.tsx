@@ -137,7 +137,7 @@ export function Workspace({ id }: { id: string }) {
     : project.phase === "story"
       ? todo.length
         ? {
-            label: busy ? "Breaking it down…" : project.directed?.length ? "Update the breakdown" : "Break it into beats",
+            label: busy ? "Breaking it down…" : project.directed?.length ? "Update the breakdown" : "Break it into shots",
             run: () => attempt(async () => (setStoryTab("breakdown"), await breakDown(project, todo))),
           }
         : { label: "Approve story", run: () => approve("story", "world") }
@@ -201,7 +201,7 @@ function EditorLanding({ project, onOpen }: { project: Project; onOpen: () => vo
           <Play weight="fill" /> Open
         </span>
       </button>
-      <h2 className="mt-6 px-1 text-sm font-extrabold">Beats</h2>
+      <h2 className="mt-6 px-1 text-sm font-extrabold">{project.engine === "scenes" ? "Scenes" : "Beats"}</h2>
       <ol className="mt-1 divide-y divide-border">
         {project.timeline.beats.map((b, i) => {
           const done = segs.filter((s) => s.beatId === b.id && s.videoUrl).length;

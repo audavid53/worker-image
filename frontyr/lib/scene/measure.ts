@@ -1,6 +1,7 @@
 // Turns a played scene into timeline clips and compares it with the breakdown. Numbers come from the
 // samples; names come from the cues the scene's author declared. Pure, so it is tested without a browser.
-import type { DirectedBeat, MeasuredClip, MeasuredTrack, SeenAt, Vec3 } from "../types";
+import type { BeatCheck, DirectedBeat, MeasuredClip, MeasuredTrack, SeenAt, Vec3 } from "../types";
+import { craftCheck, craftWords } from "./craft";
 import type { FrameSample, SceneReport } from "./protocol";
 import { cameraMove, heightRange, screenPlace, sizeRange, staysPut, type Move, plansCut } from "./words";
 
@@ -78,6 +79,8 @@ export interface Measured {
   clips: MeasuredClip[];
   /** Things that are wrong whatever the plan says. */
   problems: string[];
+  /** Every beat against the animation standard. */
+  checks: Record<string, BeatCheck>;
   /** Where the scene differs from the plan. */
   differs: string[];
 }
@@ -114,7 +117,7 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
     const end = r2(Math.min(T, inBeat(c.end)));
     let note: string | undefined;
     const data: MeasuredClip["data"] = {};
-    if (start >= T - 0.02 || end <= start) note = "Falls outside the beat";
+    if (start >= T - 0.02 || end <= start) note = "Falls outside the shot";
     // What the camera does is measured below; as an "action" it would be told as something the lead does.
     if (track === "action" && c.who && /^cam(era)?$/i.test(c.who)) continue;
     const id = c.who && r.subjects.includes(c.who) ? c.who : track === "action" ? lead : undefined;
@@ -130,7 +133,7 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
     clips.push({ id: `m-${c.id}`, track, who: id, label: c.label, start, end: Math.max(end, start + 0.05), data, matchesPlan: !note, note, cue: c.id });
   }
 
-  if (cuts.length && !plansCut(b.camera.move)) problems.push(`The camera jumps at ${cuts.map((i) => r1(S[i].t)).join(" and ")} s. This beat is one unbroken shot: make the camera's position, aim and lens continuous there`);
+  if (cuts.length && !plansCut(b.camera.move)) problems.push(`The camera jumps at ${cuts.map((i) => r1(S[i].t)).join(" and ")} s. This is one unbroken shot: make the camera's position, aim and lens continuous there`);
 
   /* Paths: one clip for each stretch in which a subject travels. */
   for (const id of r.subjects) {
@@ -208,7 +211,7 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
   for (const [h, ts] of held) if (ts.length > 1 || h.startsWith("camera")) problems.push(`${h.replace(/^(\S+) inside/, (_, id: string) => `${name(id)} inside`).replace(/inside (\S+)$/, (_, id: string) => `inside ${name(id)}`)} from ${r1(ts[0])} to ${r1(ts[ts.length - 1])} s`);
   if (lead) {
     const hidden = S.filter((s) => inFrame(s.s[lead]) && s.s[lead].seen === 0).length / S.length;
-    if (hidden > 0.35) problems.push(`${name(lead)} is hidden behind something for ${Math.round(hidden * 100)}% of the beat`);
+    if (hidden > 0.35) problems.push(`${name(lead)} is hidden behind something for ${Math.round(hidden * 100)}% of the shot`);
   }
 
   /* The plan, where its words can be checked. */
@@ -252,7 +255,7 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
   // Spoken lines, from the plan (nothing in the scene can say them wrong).
   for (const l of b.lines) clips.push({ id: `m-line-${l.id}`, track: "sound", who: l.who, label: `“${l.text}”`, start: r2(l.at), end: r2(Math.min(T, l.at + l.seconds)), data: { line: l.id }, matchesPlan: true });
 
-  return { clips: clips.sort((a, z) => TRACKS.indexOf(a.track) - TRACKS.indexOf(z.track) || a.start - z.start), problems: [...new Set(problems)], differs };
+  return { clips: clips.sort((a, z) => TRACKS.indexOf(a.track) - TRACKS.indexOf(z.track) || a.start - z.start), problems: [...new Set(problems)], differs, checks: craftCheck(b, r) };
 }
 
 /** Screen positions over time, about six a second, plus both sides of every cut. */
@@ -272,6 +275,8 @@ export function reportWords(b: DirectedBeat, r: SceneReport, m: Measured, names:
     out.push(`${s.t.toFixed(1)} s: ${b.who.filter((id) => s.s[id]).map((id) => `${names[id] ?? id} ${inFrame(s.s[id]) ? `${placeName(s.s[id].x, s.s[id].y)}, ${Math.round(s.s[id].tall * 100)}% of frame height, ${facingName(aroundSubject(s.s[id], s.cam.p))}` : "out of frame"}`).join("; ")}`);
   }
   if (m.problems.length) out.push(`PROBLEMS: ${m.problems.join("; ")}`);
+  const craft = craftWords(b, m.checks, names);
+  if (craft.length) out.push(`BREAKS THE ANIMATION STANDARD: ${craft.join("; ")}`);
   if (m.differs.length) out.push(`DIFFERS FROM THE PLAN: ${m.differs.join("; ")}`);
   return out.join("\n");
 }

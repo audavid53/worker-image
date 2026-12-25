@@ -1,5 +1,6 @@
 // The plan for one beat, written out for the model that builds or reviews its scene.
-import { FIELD_GROUPS, getField } from "../directed";
+import { actWords } from "../acts";
+import { fieldGroups, getField } from "../directed";
 import type { DirectedBeat, Environment, Project } from "../types";
 import { castFor, startState } from "./spec";
 
@@ -9,10 +10,13 @@ export const sketchNotes = (b: DirectedBeat) => (b.overlays ?? []).filter((c) =>
 // Labels are left out: the app draws those itself, so a scene without them is not wrong.
 export function planWords(p: Project, b: DirectedBeat): string {
   const names = Object.fromEntries(p.characters.map((c) => [c.id, c.name]));
-  const fields = FIELD_GROUPS.flatMap((g) => g.fields.filter((f) => f.path !== "overlay").map((f) => [`${g.title} / ${f.label}`, getField(b, f.path)] as const)).filter(([, v]) => v.trim());
+  const fields = fieldGroups(b).flatMap((g) => g.fields.filter((f) => f.path !== "overlay").map((f) => [`${g.title} / ${f.label}`, getField(b, f.path)] as const)).filter(([, v]) => v.trim());
+  const objects = [...new Set((b.acts ?? []).map((a) => a.who).filter((w) => w && !names[w]))];
   return [
     `Length: ${b.seconds} s. Frame: ${p.aspect}.`,
     `Subjects to name: ${b.who.map((id) => `${id} (${names[id] ?? id})`).join(", ") || "none"}`,
+    ...(objects.length ? [`Objects to name as subjects too: ${objects.join(", ")}`] : []),
+    ...(b.acts?.length ? ["BEATS, in order:", ...b.acts.map((a) => actWords(a, names[a.who] ? `${names[a.who]} (${a.who})` : a.who)), "THE SHOT:"] : []),
     ...fields.map(([k, v]) => `${k}: ${v}`),
     ...sketchNotes(b).map((s) => `Director's sketch, ${s.at.toFixed(1)} to ${s.end.toFixed(1)} s: ${s.text}`),
     ...b.lines.map((l) => `Line ${l.at.toFixed(1)}–${(l.at + l.seconds).toFixed(1)} s, ${names[l.who] ?? l.who} (${l.delivery}): "${l.text}"`),
@@ -26,7 +30,7 @@ export function beatBrief(p: Project, b: DirectedBeat): string {
   const from = startState(p, b);
   const cast = castFor(p).filter((c) => b.who.includes(c.id));
   return [
-    `BEAT ${i + 1} of ${all.length}`,
+    `SHOT ${i + 1} of ${all.length}`,
     planWords(p, b),
     `\nPLACE: ${env?.name ?? ""}. ${env?.description ?? ""}\nLayout: ${env?.layout ?? "as in the set's code"}\nLandmarks: ${env?.landmarks ?? ""}`,
     `\nCAST:\n${cast.map((c) => `- ${c.id}: ${c.name}, ${c.kind}, ${c.height} m, ${c.build}. ${c.looks}. Moves: ${p.characters.find((x) => x.id === c.id)?.moves ?? "naturally"}`).join("\n")}`,

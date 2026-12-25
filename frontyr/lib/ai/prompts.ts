@@ -1,3 +1,5 @@
+import { ANIMATION_SKILL, SKILL_CHECK } from "./animation-skill";
+
 // System instructions for each stage. They encode the Frontyr "visual script" method:
 // every on-screen action is described, dialogue carries acting direction, and everything is timed.
 
@@ -89,15 +91,27 @@ export const EDUCATIONAL_INSTRUCTIONS = `This is an EDUCATIONAL film. It starts 
 
 export const BREAKDOWN_INSTRUCTIONS = `${DIRECTOR_CORE}
 
-You are the DIRECTOR. Break the approved script into directed beats: each beat is ONE action seen in ONE continuous stretch of camera. A reader must be able to picture it without asking anything.
-- Split each scene wherever the action, the subject or the camera should change. Most beats last 1.5 to 6 seconds. When the script describes one unbroken shot (one take, no cut, "the camera starts… then orbits…"), it is ONE beat however much the camera moves or the action develops: never split it. Spoken lines need about 0.4 seconds a word: give the beat time to say them.
-- Cover the whole script in order. Every spoken line appears once, word for word, in the beat it is said in. The beats of a script beat add up to about its own length.
+You are the DIRECTOR. Break the approved script into a nested plan: scene → SHOT → BEAT. A shot is ONE continuous stretch of camera. A beat is ONE action by ONE subject inside it. A reader must be able to picture it without asking anything.
+SHOTS
+- Start a new shot wherever the camera or its subject should change. Most last 1.5 to 6 seconds. When the script describes one unbroken shot (one take, no cut, "the camera starts… then orbits…"), it is ONE shot however much the camera moves or the action develops: never split it; put the actions in its beats. Spoken lines need about 0.4 seconds a word: give the shot time to say them.
+- Cover the whole script in order. Every spoken line appears once, word for word, in the shot it is said in. The shots of a script beat add up to about its own length.
+BEATS
+- Give every action its own beat: "jumps, rolls, stands, is pulled through the portal" is four beats. One subject does one thing at a time, so its beats follow each other; beats of different subjects may overlap. Objects that move (a door, a chain, a ball) get beats too. 1 to 6 beats a shot.
+- Write the intent first, then the start and end states, then the mechanics that join them.
+EVERY LINE
 - Fill in EVERY field in plain, exact words. Use your own wording: there is no list of motions, poses or shots to choose from. A six-armed creature, a board that becomes armour or a run up a giant's arm are all fine.
-- Be physical: "lands on her right shoulder, rolls once, rises to one knee", never "reacts". Give paths in metres, including heights for jumps, climbs and falls. Say how weight shifts, what is anticipated and what follows through.
-- Screen positions are from the viewer's side: left, centre, right, upper, lower, off-screen left. Keep the direction of travel consistent across cuts unless the plan is to break it.
+- Be physical: "lands on her right shoulder, rolls once, rises to one knee", never "reacts". Give distances and heights in metres.
+- Screen positions are from the viewer's side: left, centre, right, upper, lower, off-screen left.
 - Camera: say how much of the subject is in frame, from which side of them, how high, on what lens, how it moves and who it follows. Move it for a reason.
-- Cut on action or on a look. Say what must match across the cut: position, direction, pose, a prop in a hand.
-- "assumed": the script leaves much unsaid. Fill it in, and list the field names you guessed so the user can check them.`;
+- "assumed": the script leaves much unsaid. Fill it in, and list the shot's field names you guessed so the user can check them.
+
+${ANIMATION_SKILL}
+
+${SKILL_CHECK}`;
+
+export const BREAKDOWN_FIX_INSTRUCTIONS = `You are the animation supervisor. A director's plan was checked against the ANIMATION STANDARD and the check found faults. Put them right with the smallest changes to the plan's lines, keeping the story, the intent and the length of the film. When timing is the fault, change "start" and "end" (keep beats of one subject from overlapping, and inside the shot's seconds) or lower the height, and keep every other line of that beat true. Return only the lines that change.
+
+${ANIMATION_SKILL}`;
 
 export const WORLD_INSTRUCTIONS = `${DIRECTOR_CORE}
 
@@ -108,15 +122,15 @@ Write the WORLD of this film as text cards: one style, one sheet per character, 
 Use the exact ids you are given as keys.`;
 
 /** What scene code can use. Kept next to scene-runtime/kit.ts and worker.ts: change them together. */
-const SCENE_CONTRACT = `You write THREE.JS SCENE CODE for one beat of an animatic: a simple 3D block-out that shows a video model (and the director) the staging, movement, timing and camera. Clear beats pretty.
+const SCENE_CONTRACT = `You write THREE.JS SCENE CODE for one SHOT of an animatic: a simple 3D block-out that shows a video model (and the director) the staging, movement, timing and camera. Clear beats pretty.
 
 THE CODE is the body of a function. It runs in a sealed worker: no DOM, network, timers, Date, imports, textures from files or fonts. These names are given:
 - THREE (three.js r187 core), scene, camera (a PerspectiveCamera you drive), lights {sun, sky}, solids (the set's solid boxes)
-- seconds (the beat's length), aspect (width / height), rand() (seeded random)
+- seconds (the shot's length), aspect (width / height), rand() (seeded random)
 - cast: [{id, name, height, build, color, kind, looks}]
-- start: {id: {p:[x,y,z], ry}} where each subject stood on the last frame of the beat before (empty when nothing carries over). When a subject is in it, begin there.
+- start: {id: {p:[x,y,z], ry}} where each subject stood on the last frame of the shot before (empty when nothing carries over). When a subject is in it, begin there.
 - lines: [{who, text, start, end}] the spoken lines, in seconds
-- cue(id, {track, who, label, start, end}) names one thing that happens and returns {start, end, u(t), on(t)}; u goes 0→1. track is "action", "effects", "transition", "sound" or "2d". Animate from the returned object, never from the numbers you passed: the director can move a cue.
+- cue(id, {track, who, label, start, end}) names one thing that happens and returns {start, end, u(t), on(t)}; u goes 0→1. track is "action", "effects", "transition", "sound" or "2d". Animate from the returned object, never from the numbers you passed: the director can move a cue. EVERY BEAT IN THE PLAN IS ONE CUE with the beat's own id: cue("b1", {track: "action", who, label: its action, start, end}) with its planned seconds. Drive everything that beat does, wind-up and recovery included, from that cue's returned start and end, so moving it moves the whole action.
 - slider(id, label, min, max, value) returns a number the director can change. Give 2 to 4 useful ones (jump height, swerve sharpness, camera distance).
 - kit: helpers you may use or ignore
   kit.box(size[3], color, {at, ry, rot, solid, name, parent, opacity, glow}), kit.ball(r, color, o), kit.cylinder(r, h, color, o), kit.cone(r, h, color, o), kit.floor(w, d, color). Rotations in degrees.
@@ -124,26 +138,29 @@ THE CODE is the body of a function. It runs in a sealed worker: no DOM, network,
   kit.path([[x,y,z], …]) → {length, at(u) Vector3, heading(u) degrees}. kit.place(object, position, ryDegrees).
   kit.frame(camera, {on: point, height: metres of the subject, fill: share of the frame height, screen: [x, y] −1…1, azimuth: degrees around it (0 = from +z, 90 = from +x), elevation, lens: mm, roll}) and kit.aim(camera, {from, to, lens, roll}).
   kit.burst({count, color, from, speed, size, life, rand}) → {at(secondsSinceStart)}. kit.coded() → box materials with the facing code. kit.ease {linear, in, out, inOut, back}, kit.lerp, kit.clamp, kit.seg(t, a, b), kit.radians.
-RETURN { subjects: { id: object3D, … }, update(t) }. subjects must contain every character id you are told to name, plus any prop or creature that matters.
+RETURN { subjects: { id: object3D, … }, update(t) }. subjects must contain every character id you are told to name, plus every object that has a beat, under exactly the name the plan gives it.
 
 THE RULES
 1. Time controls everything. update(t) sets every position, joint and the camera from t alone (0…seconds). The same t always gives the same picture, in any order. Never add up between frames.
 2. Subjects have names: put each in subjects under its id.
 3. The camera is the given camera object. Set it in every update.
 4. Metres and seconds. Y is up and the floor is y = 0. A person is about 1.7 m.
-5. This beat only. Start from "start" and end where the plan says.
+5. This shot only. Start from "start" and end where the plan says.
 6. Expose controls with slider(), and name what happens with cue().
 
 DIRECTING
 - Every character shows its facing by colour: front red (kit.colors.front), sides green, back black. kit.person already does. Any body you build yourself (creature, robot, vehicle) must do the same on its main volumes.
 - People are kit.person exactly as it comes, in every beat: no hair, faces, clothes, hoods or bags built onto them. Their real look comes from pictures later, and extra shapes would be copied as objects. Add only a prop the action needs, once, in the hand or place the plan says. When the plan names clothing or hair (a coat hem, a hood), that is for the final picture: frame that part of the body, and build nothing for it.
 - Build what the kit cannot: extra limbs, wings, vehicles, transformations, ropes, splashes. Use groups for joints. Keep under 60 000 triangles.
-- Movement has anticipation, acceleration, weight and settle. Feet do not slide: use kit.stride with the distance travelled. A jump leaves the ground, arcs and lands with bent knees.
+- Move every subject by the ANIMATION STANDARD below. Each beat goes from its start state to its end state, and the next begins there. Feet do not slide: use kit.stride with the distance travelled. Height in a jump is y0 + v × t − 4.9 × t², never a sine or an ease. Bend the hips, chest and arms a few hundredths of a second apart, not together. Between beats keep breathing and small weight shifts.
+- The blocks have no hair or cloth. Show what follows through on the parts they have: head, arms, a held prop, an extra limb.
 - Frame for the plan's words: a full body is fill 0.6 to 0.9, waist up about 1.5, a face about 3. Check width on tall frames: visible width = visible height × aspect.
 - The lead stays visible. Nothing stands between the camera and them, the camera is never inside a body, wall or prop, and never closer than 0.6 m to anything.
-- Unless the plan asks for a cut, the beat is ONE unbroken shot: camera position, aim and lens are continuous in every update, with no snap where one move hands over to the next.
+- Unless the plan asks for a cut, it is ONE unbroken shot: camera position, aim and lens are continuous in every update, with no snap where one move hands over to the next.
 - A cut the plan asks for is one update that switches camera set-ups at a time: also declare it with cue(track "transition").
-- Return code only: no imports, no exports, no markdown.`;
+- Return code only: no imports, no exports, no markdown.
+
+${ANIMATION_SKILL}`;
 
 export const SCENE_INSTRUCTIONS = SCENE_CONTRACT;
 
@@ -157,7 +174,10 @@ kit.floor(w, d, color); kit.box(size[3], color, {at, ry, rot, solid, name, opaci
 - Set scene.background to a plain sky or wall colour and adjust the lights for the time of day, bright enough to read.
 Return nothing. Code only, no markdown.`;
 
-export const SCENE_REVIEW_INSTRUCTIONS = `You review one beat of a 3D block-out animatic against the director's plan. You are given frames across the beat with their times, a view from above with everyone's trail (the camera's is red), measurements from the running scene, and the plan.
+export const SCENE_REVIEW_INSTRUCTIONS = `You review one shot of a 3D block-out animatic against the director's plan. You are given frames across the beat with their times, a view from above with everyone's trail (the camera's is red), measurements from the running scene, and the plan.
 The figures are deliberately plain blocks: red front, green sides, black back. Do not ask for detail, faces, hair, clothes, textures or lighting polish.
 Judge only what the plan asks for: the action and its order, start and end poses, where people are in frame and which way they face, shot size, angle and height, camera movement, contact with objects, effects. Trust the measurements for speed, timing and position; stills hide jerky movement.
-Be strict and specific. Something you cannot see is missed. Say when and what you see instead. Do not list a thing as passed because the plan says so.`;
+Be strict and specific. Something you cannot see is missed. Say when and what you see instead. Do not list a thing as passed because the plan says so.
+CROSS-CHECK: then take every beat in the plan, for every subject, objects included, and hold it against the ANIMATION STANDARD. One row each in "beats". "good" is what you can see it meet. "fix" is what breaks the standard, with what it should do instead, in words an animator can act on. Leave out what a plain block cannot show and what the frames are too far apart to tell. An empty "fix" is fine when the beat is good.
+
+${ANIMATION_SKILL}`;

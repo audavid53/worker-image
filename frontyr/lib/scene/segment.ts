@@ -2,7 +2,7 @@
 // played scene (measured clips and sampled positions), so the words match the picture; the plan adds
 // what cannot be measured: intention, poses, weight, contact and what must match across cuts.
 import { beatSpans, r2 } from "../directed";
-import type { DirectedBeat, MeasuredClip, Project, RenderSegment, SeenAt } from "../types";
+import type { Act, DirectedBeat, MeasuredClip, Project, RenderSegment, SeenAt } from "../types";
 import type { SegmentData } from "../render";
 import { sketchNotes } from "./brief";
 import { MOVE_NAME, facingName } from "./measure";
@@ -34,6 +34,12 @@ export function cameraWords(c: MeasuredClip, names: Record<string, string>): str
   return `${on} ${size ? sizeOf(size) : "in view"}${grows && (grows > 1.35 || grows < 0.74) ? `, ending ${sizeOf(Number(d.tallTo))}` : ""}, ${d.angle !== undefined ? facingName(Number(d.angle)) : "seen from the front"}, camera ${Math.abs(el) < 8 ? "at their level" : `${Math.abs(el)}° ${el > 0 ? "above, looking down" : "below, looking up"}`}, ${d.lens} mm lens. ${how}.`;
 }
 
+/** One beat of the plan for the video model: the action first, so that is what stays when space runs out. */
+function actText(a: Act, before: Act | undefined): string {
+  const part = (label: string, s: string) => (says(s) ? `${label}${low(clean(s))}` : "");
+  return [clean(a.action), a.intent !== before?.intent ? part("feels like: ", a.intent) : "", part("ends ", a.to), part("path: ", a.path), part("speed: ", a.spacing), part("weight: ", a.weight), part("follows through: ", a.secondary), part("contact: ", a.contact)].filter(Boolean).join("; ");
+}
+
 export function collectScenes(project: Project, segment: RenderSegment): SegmentData {
   const names = Object.fromEntries(project.characters.map((c) => [c.id, c.name]));
   const name = (id?: string) => (id ? (names[id] ?? id) : "");
@@ -56,14 +62,21 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
       const acts = clips.filter((c) => c.track === "action" && mine(c));
       const own = env && b.environmentId !== env.id ? project.environments.find((e) => e.id === b.environmentId) : undefined;
       // The plan's own sentence leads, over the whole beat; the scene's cues give the exact moments in it.
-      const main =
-        i === 0
+      // Each beat of the plan is one line at the seconds its own cue plays; older shots have one line for all of it.
+      const cue = (a: Act) => clips.find((c) => c.cue === a.id);
+      const planned = (b.acts ?? []).filter((a) => a.action.trim()).map((a) => ({ a, start: cue(a)?.start ?? a.start, end: cue(a)?.end ?? a.end }));
+      const beats = planned.filter(mine).map((x) => ({ at: at(x.start), end: at(x.end), who: name(x.a.who), text: actText(x.a, planned[planned.indexOf(x) - 1]?.a) }));
+      if (beats[0] && i === 0 && says(b.emotion)) beats[0].text += `; ${low(clean(b.emotion))}`;
+      const main = planned.length
+        ? beats
+        : i === 0
           ? [{ at: at(0), end: at(b.seconds), who: name(b.who[0]), text: [clean(b.action), says(b.startPose) ? `starts ${low(clean(b.startPose))}` : "", says(b.endPose) ? `ends ${low(clean(b.endPose))}` : "", says(b.emotion) ? low(clean(b.emotion)) : "", says(b.weight) ? low(clean(b.weight)) : ""].filter(Boolean).join("; ") }]
           : [];
-      const detail = acts.filter((c) => !(acts.length === 1 && b.action.startsWith(clean(c.label).slice(0, 40)))).map((c) => ({ at: at(c.start), end: at(c.end), who: name(c.who), text: clean(c.label) }));
+      const named = planned.some((x) => cue(x.a));
+      const detail = acts.filter((c) => !(planned.length && (named ? planned.some((x) => x.a.id === c.cue) : true)) && !(acts.length === 1 && b.action.startsWith(clean(c.label).slice(0, 40)))).map((c) => ({ at: at(c.start), end: at(c.end), who: name(c.who), text: clean(c.label) }));
       const effects = clips.filter((c) => c.track === "effects" && mine(c)).map((c) => ({ at: at(c.start), end: at(c.end), who: "Effects", text: clean(c.label) }));
       const only = acts.length === 1 && !detail.length ? acts[0] : undefined;
-      if (only && main[0]) Object.assign(main[0], { at: at(only.start), end: at(only.end) });
+      if (only && !planned.length && main[0]) Object.assign(main[0], { at: at(only.start), end: at(only.end) });
       const move = cam.data.move as Move | undefined;
       const tag = move ? `[${TAG[move] ?? "Static shot"}]` : stands(b.camera.move) ? "[Static shot]" : "";
       shots.push({
@@ -93,12 +106,15 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
           own && i === 0 ? `Now in ${own.name}: ${own.description}` : "",
           i === 0 && says(b.surroundings) ? `Surroundings: ${clean(b.surroundings)}` : "",
           i === 0 && says(b.eyeline) ? `${name(b.who[0])} looks at ${low(clean(b.eyeline))}` : "",
+          i === 0 && says(b.staging.depth ?? "") ? `Depth: ${low(clean(b.staging.depth!))}` : "",
+          i === 0 && says(b.camera.timing ?? "") ? `The camera ${low(clean(b.camera.timing!))}` : "",
+          i === 0 && start > segment.start && says(b.cut.point ?? "") ? `The cut lands ${low(clean(b.cut.point!))}` : "",
           i === 0 && start > segment.start && says(b.cut.mustMatch) ? `Across the cut, match ${low(clean(b.cut.mustMatch))}` : "",
           ...sketchNotes(b).filter((s) => mine({ start: s.at })).map((s) => `From ${at(s.at).toFixed(1)} to ${at(s.end).toFixed(1)} s: ${clean(s.text)}`),
         ].filter(Boolean),
         actions: [...main, ...detail, ...effects].filter((a) => a.text),
         dialogue: b.lines.filter((l) => mine({ start: l.at })).map((l) => ({ at: at(l.at), end: at(l.at + l.seconds), who: name(l.who), delivery: l.delivery, text: l.text })),
-        sounds: [...clips.filter((c) => c.track === "sound" && !c.data.line && mine(c)).map((c) => ({ at: at(c.start), text: clean(c.label) })), ...(i === 0 && says(b.sound) ? [{ at: at(0), text: clean(b.sound) }] : [])].filter((x, k, all) => all.findIndex((y) => y.text === x.text) === k),
+        sounds: [...planned.filter((x) => says(x.a.cues) && x.a.cues !== b.sound && mine(x)).map((x) => ({ at: at(x.start), text: clean(x.a.cues) })), ...clips.filter((c) => c.track === "sound" && !c.data.line && mine(c)).map((c) => ({ at: at(c.start), text: clean(c.label) })), ...(i === 0 && says(b.sound) ? [{ at: at(0), text: clean(b.sound) }] : [])].filter((x, k, all) => all.findIndex((y) => y.text === x.text) === k),
       });
     });
   }

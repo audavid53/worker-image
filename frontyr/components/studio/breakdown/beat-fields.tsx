@@ -1,8 +1,10 @@
 "use client";
-// Every field of one directed beat, editable. Used by Story → Breakdown and by Direct.
+// The lines a shot has as a whole, editable. Used by Story → Breakdown and by Direct.
 import { Chip } from "@/components/ui/chip";
 import { Textarea } from "@/components/ui/input";
-import { FIELD_GROUPS, getField, layLines, setField } from "@/lib/directed";
+import { fieldGroups, getField, layLines, setField } from "@/lib/directed";
+import { rememberPlan } from "@/lib/acts";
+import { stretch } from "@/lib/scene/ops";
 import { useProjects } from "@/lib/store";
 import type { DirectedBeat, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -13,7 +15,9 @@ export function BeatFields({ project, beat }: { project: Project; beat: Directed
   const patch = (fn: (b: DirectedBeat) => void) =>
     update(project.id, (d) => {
       const b = d.directed?.find((x) => x.id === beat.id);
-      if (b && b.status !== "approved") fn(b);
+      if (!b || b.status === "approved") return;
+      rememberPlan(b);
+      fn(b);
     });
   return (
     <fieldset disabled={locked} className="space-y-5 disabled:opacity-60">
@@ -41,7 +45,7 @@ export function BeatFields({ project, beat }: { project: Project; beat: Directed
           </div>
         ) : null}
       </div>
-      {FIELD_GROUPS.map((g) => (
+      {fieldGroups(beat).map((g) => (
         <section key={g.title}>
           <h4 className="text-sm font-extrabold">{g.title}</h4>
           <div className="mt-1 divide-y divide-border">
@@ -89,7 +93,7 @@ export function BeatFields({ project, beat }: { project: Project; beat: Directed
                     b.lines[i] = { ...b.lines[i], text: e.target.value, audio: undefined };
                     const laid = layLines(b.lines, b.seconds);
                     b.lines = laid.lines.map((x, k) => ({ ...x, id: b.lines[k].id }));
-                    b.seconds = laid.seconds;
+                    stretch(b, laid.seconds);
                   })
                 }
               />
