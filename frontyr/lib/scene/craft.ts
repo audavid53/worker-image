@@ -4,13 +4,18 @@
 import { airTime, isSnap, isWeightless } from "../acts";
 import { r2 } from "../directed";
 import type { Act, BeatCheck, DirectedBeat } from "../types";
-import type { FrameSample, SceneReport } from "./protocol";
+import type { FrameSample, SceneReport, SubjectSample } from "./protocol";
 import { staysPut } from "./words";
 
 /** The passes given here, as opposed to by the reviewer. */
 export const MEASURED_GOOD = ["In view", "Gravity", "Eases in and out"];
 
 const len = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** Movement is read from its middle: something that grows or folds where it stands goes nowhere, though its lowest point moves. */
+const mid = (s: SubjectSample) => [s.p[0], s.p[1] + s.h / 2, s.p[2]];
+/** Metres it travels. */
+export const travelled = (list: SubjectSample[]) => list.slice(1).reduce((n, s, i) => n + len(mid(s), mid(list[i])), 0);
 
 /** A beat's subject in the scene: a character id, or an object named by its own words. */
 export const subjectOf = (a: Act, subjects: string[]) => subjects.find((s) => s === a.who) ?? subjects.find((s) => s.toLowerCase() === a.who.trim().toLowerCase());
@@ -56,7 +61,7 @@ export function craftCheck(b: DirectedBeat, r: SceneReport): Record<string, Beat
     }
     const span = S.filter((s) => s.t >= from - 0.01 && s.t <= to + 0.01 && s.s[id]);
     if (span.length < 3) continue;
-    const speed = span.slice(1).map((s, i) => len(s.s[id].p, span[i].s[id].p) / Math.max(0.01, s.t - span[i].t));
+    const speed = span.slice(1).map((s, i) => len(mid(s.s[id]), mid(span[i].s[id])) / Math.max(0.01, s.t - span[i].t));
     const top = Math.max(...speed);
     const seen = span.filter((s) => Math.abs(s.s[id].x) < 1 && Math.abs(s.s[id].y) < 1.2 && s.s[id].seen > 0).length / span.length;
     if (seen >= 0.8) good.push("In view");
@@ -74,9 +79,9 @@ export function craftCheck(b: DirectedBeat, r: SceneReport): Record<string, Beat
     // Ease in and out of rest. A body in the air leaves the ground at full speed and lands at it.
     if (top > 2 && !air.length && !isSnap(a)) {
       const before = S.filter((s) => s.t <= from + 0.01 && s.s[id]).slice(-2);
-      const rest = before.length > 1 && len(before[0].s[id].p, before[1].s[id].p) / Math.max(0.01, before[1].t - before[0].t) < 0.35;
+      const rest = before.length > 1 && len(mid(before[0].s[id]), mid(before[1].s[id])) / Math.max(0.01, before[1].t - before[0].t) < 0.35;
       const after = S.filter((s) => s.t >= to - 0.01 && s.s[id]).slice(0, 2);
-      const stops = after.length > 1 && len(after[0].s[id].p, after[1].s[id].p) / Math.max(0.01, after[1].t - after[0].t) < 0.35;
+      const stops = after.length > 1 && len(mid(after[0].s[id]), mid(after[1].s[id])) / Math.max(0.01, after[1].t - after[0].t) < 0.35;
       const go = speed.find((v) => v > 0.35) ?? 0;
       const end = [...speed].reverse().find((v) => v > 0.35) ?? 0;
       const hardStart = rest && go > top * 0.85;
@@ -85,7 +90,7 @@ export function craftCheck(b: DirectedBeat, r: SceneReport): Record<string, Beat
       if (hardStop) fix.push("Stops dead from full speed. Ease out and let it settle.");
       if (!hardStart && !hardStop) good.push("Eases in and out");
     }
-    if (staysPut(a.path) && speed.reduce((n, v, i) => n + v * (span[i + 1].t - span[i].t), 0) > 1.2) fix.push("It travels, though its path says it stays.");
+    if (staysPut(a.path) && travelled(span.map((s) => s.s[id])) > 1.2) fix.push("It travels, though its path says it stays.");
   }
   return out;
 }

@@ -177,14 +177,17 @@ async function buildOne(projectId: string, beatId: string, change?: string, from
       const c = checks[r.beat.trim()];
       if (!c) continue;
       c.good = [...new Set([...c.good, ...r.good])].slice(0, 6);
-      c.fix = [...new Set([...c.fix, ...r.fix])].slice(0, 5);
+      c.fix = [...new Set([...c.fix, ...r.fix.slice(0, 2)])];
     }
     const craft = craftWords(b, checks, names);
     const missed = [...new Set([...found, ...(v?.missed ?? []), ...craft])].slice(0, 16);
     const review: SceneReview = { round, passed: (v?.passed ?? []).slice(0, 12), missed: missed.filter((m) => !craft.includes(m)) };
     reviews.push(review);
-    // Broken physics or framing weighs more than an unmet wish.
-    const score = -(measured.problems.length * 3 + measured.differs.length * 2 + (v?.missed?.length ?? 0) + craft.length);
+    // Broken physics or framing weighs more than an unmet wish. What is measured is the same every time; how much a
+    // reviewer writes is not, so its notes count by the beat, not by the line.
+    const weak = Object.values(checks).filter((c) => c.fix.length).length;
+    const sure = Object.values(measured.checks).reduce((n, c) => n + c.fix.length, 0);
+    const score = -(measured.problems.length * 3 + measured.differs.length * 2 + Math.min(6, v?.missed?.length ?? 0) + sure * 2 + weak);
     if (!best || score > best.score) best = { code, report, measured, review, checks, score };
     if (best.review === review) open = missed;
     if (!missed.length) break;

@@ -255,7 +255,7 @@ export const SceneCodeAI = z.object({ code: Words("the body of the scene functio
 /** A change by prompt also rewrites the plan's lines that it makes untrue. */
 export const BeatCodeAI = SceneCodeAI.extend({ words: z.array(z.object({ line: Words("the name of the plan line, exactly as listed"), text: Words("its new words") })).describe("plan lines the change makes untrue, rewritten; empty when none") });
 export const SceneReviewAI = z.object({
-  beats: z.array(z.object({ beat: z.string().describe("the beat's id"), good: z.array(z.string()).describe("parts of the animation standard you can see it meet, 1 to 3 words each"), fix: z.array(z.string()).describe("where it breaks the standard: what is seen, and what it should do") })).describe("the cross-check: one row for every beat in the plan"),
+  beats: z.array(z.object({ beat: z.string().describe("the beat's id"), good: z.array(z.string()).describe("parts of the animation standard you can see it meet, 1 to 3 words each"), fix: z.array(z.string()).describe("at most 2, the worst first, one short sentence each: what is seen and what it should do; empty when the beat is good") })).describe("the cross-check: one row for every beat in the plan"),
   passed: z.array(z.string()).describe("parts of the plan the frames and numbers show, a few words each"),
   missed: z.array(z.string()).describe("parts that are wrong or not visible, each with the time and what is seen instead"),
   fix: Words("what to change in the code, concretely; empty when nothing was missed"),

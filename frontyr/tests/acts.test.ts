@@ -71,6 +71,14 @@ describe("the animation standard", () => {
     b.acts![1].spacing = "A snap, then a hold";
     expect(fix("u")).toBe("");
   });
+  it("does not call growing in place travelling", () => {
+    b.scene!.built = 4;
+    const code = `const m = kit.person(cast[0]); const crate = kit.box([1, 1, 1], "#aaa", { at: [2, 2, 0] }); return { subjects: { [cast[0].id]: m, crate }, update(t) { crate.scale.setScalar(0.1 + kit.ease.out(kit.seg(t, 2, 3.5)) * 3.9); kit.frame(camera, { on: [1, 1, 0], height: 1.7, fill: 0.3 }); } };`;
+    b.acts![2].path = "Stays in place, opens outward";
+    const m = measureScene(b, play({ ...specFor(p, b), code }), names(p));
+    expect(m.checks.b3.fix).toEqual([]);
+    expect(m.clips.filter((c) => c.track === "path")).toEqual([]);
+  });
   it("checks every subject's every beat in the played scene", () => {
     const checks = (code: string) => measureScene(b, play({ ...specFor(p, b), code }), names(p)).checks;
     const good = checks(jump(1.2, 1));

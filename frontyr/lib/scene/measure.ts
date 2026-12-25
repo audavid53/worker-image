@@ -1,7 +1,7 @@
 // Turns a played scene into timeline clips and compares it with the breakdown. Numbers come from the
 // samples; names come from the cues the scene's author declared. Pure, so it is tested without a browser.
 import type { BeatCheck, DirectedBeat, MeasuredClip, MeasuredTrack, SeenAt, Vec3 } from "../types";
-import { craftCheck, craftWords } from "./craft";
+import { craftCheck, craftWords, travelled } from "./craft";
 import type { FrameSample, SceneReport } from "./protocol";
 import { cameraMove, heightRange, screenPlace, sizeRange, staysPut, type Move, plansCut } from "./words";
 
@@ -145,7 +145,7 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
       const z = run[run.length - 1];
       from = -1;
       if (!a || !z || z.t - a.t < 0.15) return;
-      const len = run.slice(1).reduce((n, s, i) => n + dist(s.s[id].p, run[i].s[id].p), 0);
+      const len = Math.min(run.slice(1).reduce((n, s, i) => n + dist(s.s[id].p, run[i].s[id].p), 0), travelled(run.map((s) => s.s[id])));
       if (len < 0.3) return;
       const speeds = run.slice(1).map((s, i) => dist(s.s[id].p, run[i].s[id].p) / Math.max(0.01, s.t - run[i].t));
       const top = Math.max(...speeds);
