@@ -14,8 +14,12 @@ const len = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a
 
 /** Movement is read from its middle: something that grows or folds where it stands goes nowhere, though its lowest point moves. */
 const mid = (s: SubjectSample) => [s.p[0], s.p[1] + s.h / 2, s.p[2]];
-/** Metres it travels. */
-export const travelled = (list: SubjectSample[]) => list.slice(1).reduce((n, s, i) => n + len(mid(s), mid(list[i])), 0);
+/** Metres it travels over the ground, or up and down when that is all it does. Read about four times a second, so a tumble or a stride is not counted as distance. */
+export const travelled = (list: SubjectSample[]) => {
+  const few = list.filter((_, i) => i % 3 === 0 || i === list.length - 1).map(mid);
+  const flat = few.slice(1).reduce((n, m, i) => n + Math.hypot(m[0] - few[i][0], m[2] - few[i][2]), 0);
+  return Math.max(flat, Math.abs((few.at(-1)?.[1] ?? 0) - (few[0]?.[1] ?? 0)));
+};
 
 /** A beat's subject in the scene: a character id, or an object named by its own words. */
 export const subjectOf = (a: Act, subjects: string[]) => subjects.find((s) => s === a.who) ?? subjects.find((s) => s.toLowerCase() === a.who.trim().toLowerCase());

@@ -153,7 +153,8 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
       const mean = (x: number[]) => x.reduce((n, v) => n + v, 0) / Math.max(1, x.length);
       const [v0, v1, v2] = [mean(speeds.slice(0, third)), mean(speeds.slice(third, -third)), mean(speeds.slice(-third))];
       const pace = v0 < v1 * 0.6 && v2 < v1 * 0.6 ? "builds, then slows to a stop" : v2 < v0 * 0.55 ? "starts fast and slows" : v2 > v0 * 1.8 ? "speeds up" : "at an even pace";
-      const lift = Math.max(...run.map((s) => s.s[id].p[1])) - Math.min(a.s[id].p[1], z.s[id].p[1]);
+      const lift = Math.max(...run.map((s) => s.s[id].p[1])) - a.s[id].p[1];
+      const drop = a.s[id].p[1] - z.s[id].p[1];
       const p = a.s[id];
       const q = z.s[id];
       clips.push({
@@ -163,7 +164,7 @@ export function measureScene(b: DirectedBeat, r: SceneReport, names: Record<stri
         label: `${r1(len)} m, ${placeName(p.x, p.y)} to ${placeName(q.x, q.y)}`,
         start: a.t,
         end: z.t,
-        data: { metres: r1(len), topSpeed: r1(top), pace, from: placeName(p.x, p.y), to: placeName(q.x, q.y), rise: r1(lift), nearer: q.depth < p.depth * 0.75 ? "towards the camera" : q.depth > p.depth * 1.35 ? "away from the camera" : "across the frame" },
+        data: { metres: r1(len), topSpeed: r1(top), pace, from: placeName(p.x, p.y), to: placeName(q.x, q.y), rise: r1(lift), ...(drop > 0.2 ? { drop: r1(drop) } : {}), nearer: q.depth < p.depth * 0.75 ? "towards the camera" : q.depth > p.depth * 1.35 ? "away from the camera" : "across the frame" },
         matchesPlan: true,
       });
     };

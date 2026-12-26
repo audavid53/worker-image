@@ -629,7 +629,7 @@ function ClipDetail({ project, beat, clip, edit }: { project: Project; beat: Dir
   const on = project.characters.find((c) => c.id === d.on)?.name;
   const facts = [
     `${formatTime(clip.start)} to ${formatTime(clip.end)}`,
-    clip.track === "path" ? `${d.pace}, up to ${d.topSpeed} m/s${Number(d.rise) > 0.2 ? `, rises ${d.rise} m` : ""}, ${d.nearer}` : "",
+    clip.track === "path" ? `${d.pace}, up to ${d.topSpeed} m/s${Number(d.rise) > 0.2 ? `, rises ${d.rise} m` : ""}${d.drop ? `, ends ${d.drop} m lower` : ""}, ${d.nearer}` : "",
     clip.track === "camera" ? `${d.lens} mm lens${on ? `, on ${on}: ${facingName(Number(d.angle))}, ${Math.round(Number(d.tallFrom) * 100)}% to ${Math.round(Number(d.tallTo) * 100)}% of the frame height, ${Math.abs(Number(d.elevation)) < 6 ? "level with them" : `${Math.abs(Number(d.elevation))}° ${Number(d.elevation) > 0 ? "above" : "below"}`}` : ""}` : "",
     clip.track === "action" && d.from ? `${d.from} to ${d.to} in the frame, in view ${Math.round(Number(d.visible) * 100)}% of the time` : "",
   ].filter(Boolean);

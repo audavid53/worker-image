@@ -96,7 +96,7 @@ export function collectScenes(project: Project, segment: RenderSegment): Segment
         }),
         movement: clips
           .filter((c) => c.track === "path" && mine(c))
-          .map((c) => `${name(c.who)} travels ${c.data.metres} m from ${c.data.from} to ${c.data.to}${cams.some((v) => v.data.move === "orbit") ? "" : `, ${c.data.nearer}`}, from ${at(c.start).toFixed(1)} to ${at(c.end).toFixed(1)} s, ${c.data.pace}${Number(c.data.rise) > 0.2 ? `, rising ${c.data.rise} m` : ""}`)
+          .map((c) => `${name(c.who)} travels ${c.data.metres} m from ${c.data.from} to ${c.data.to}${cams.some((v) => v.data.move === "orbit") ? "" : `, ${c.data.nearer}`}, from ${at(c.start).toFixed(1)} to ${at(c.end).toFixed(1)} s, ${c.data.pace}${Number(c.data.rise) > 0.2 ? `, rising ${c.data.rise} m` : ""}${c.data.drop ? `, ending ${c.data.drop} m lower` : ""}`)
           .concat(!b.measured && i === 0 && says(b.path) ? [`${name(b.who[0])}: ${low(clean(b.path))}, ending ${low(clean(b.staging.screenEnd))}`] : []),
         holds: [],
         look: { lighting: (own ?? env)?.lighting || project.style.lighting, grade: "" },
