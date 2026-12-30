@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Creates or updates the frontyr-voice endpoint on RunPod (REST v2). Other endpoints are never touched.
+"""Creates or updates Frontyr's voice endpoints on RunPod (REST v2). Other endpoints are never touched.
 
     RUNPOD_API_KEY=... python3 scripts/deploy-voice.py ghcr.io/<owner>/frontyr-voice-worker:<commit>
+    RUNPOD_API_KEY=... python3 scripts/deploy-voice.py ghcr.io/<owner>/frontyr-voice-cast-worker:<commit>
 
-Prints the endpoint id to set as RUNPOD_VOICE_ENDPOINT_ID in Frontyr.
+The image decides which endpoint it is. Prints the id to set in Frontyr.
 """
 
 import json
@@ -13,7 +14,6 @@ import urllib.error
 import urllib.request
 
 API = "https://api.runpod.io/v2"
-NAME = "frontyr-voice"
 
 
 def call(method, path, body=None):
@@ -32,6 +32,8 @@ def call(method, path, body=None):
 
 POOLS = ["AMPERE_16", "AMPERE_24"]
 image = sys.argv[1]
+CAST = "voice-cast" in image
+NAME = "frontyr-voice-cast" if CAST else "frontyr-voice"
 # torch 2.6 (CUDA 12.4) has no kernels for Blackwell cards, so they are left out of the pools.
 gpus = call("GET", "/catalog/gpus")
 blackwell = [g["id"] for g in gpus.get("gpus", []) if g.get("pool") in POOLS and any(w in g["id"] for w in ("Blackwell", "RTX 50", "B200", "B300"))]
@@ -50,4 +52,4 @@ if existing:
 else:
     endpoint = call("POST", "/serverless", {"name": NAME, "type": "QUEUE", **settings})
 print(("updated" if existing else "created"), json.dumps({k: endpoint.get(k) for k in ("id", "image", "workers", "gpu")}))
-print(f"RUNPOD_VOICE_ENDPOINT_ID={endpoint['id']}")
+print(f"RUNPOD_VOICE_{'CAST_' if CAST else ''}ENDPOINT_ID={endpoint['id']}")
