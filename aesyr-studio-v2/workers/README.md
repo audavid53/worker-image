@@ -84,3 +84,13 @@ Requests are data checked by `shared/motion.ts`, then checked again by each work
 - **Endpoint.** `python3 scripts/deploy-voice.py <image>` creates or updates `frontyr-voice` or `frontyr-voice-cast` (the image decides) with the same idle settings as `aesyr-unimate`: 0 workers when idle, 5 s idle timeout, FlashBoot, 16 GB cards first.
 - **Privacy.** Reference clips live in the job's temporary folder. Only the last eight prepared voices stay in memory, until the worker stops.
 - Every line carries Resemble's inaudible Perth watermark.
+
+## Frontyr sound effects worker (`workers/sfx`)
+
+Makes a sound of 0.5 to 30 seconds from a description with Stable Audio 3 small (sound effects), on an ordinary processor. No graphics card.
+
+- **Speed and cost.** About 1 to 2 s of work a sound on 4 cores; at $0.042 per core-hour that is about $0.0001, plus the 5 s the worker waits before it stops.
+- **Short sounds.** The model often returns noise when asked for a second or less, so at least 4 s are made and the best part is kept.
+- **Backgrounds.** `loop: true` fades the end under the start, so the sound repeats without a gap.
+- **Image and endpoint.** Built by the same `voice-workers.yml`; `python3 scripts/deploy-voice.py ghcr.io/<owner>/frontyr-sfx-worker:<commit>` creates or updates `frontyr-sfx`.
+- **Licence.** Stability AI Community License: free under $1M of yearly revenue, but commercial use must be registered at https://stability.ai/community-license, and the app must show "Powered by Stability AI". The weights come from Stability's own open repository, so no Hugging Face token is needed.
