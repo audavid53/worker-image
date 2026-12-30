@@ -1,10 +1,10 @@
-# Builds Frontyr's voice worker images and pushes them to GHCR, tagged with the commit.
+# Builds Frontyr's voice and sound effect worker images and pushes them to GHCR, tagged with the commit.
 # Separate from workers.yml, so that a voice change never rebuilds (or moves "latest" of) the motion workers.
 name: voice-workers
 
 on:
   push:
-    paths: ["aesyr-studio-v2/workers/voice/**", "aesyr-studio-v2/workers/voice-cast/**", ".github/workflows/voice-workers.yml"]
+    paths: ["aesyr-studio-v2/workers/voice/**", "aesyr-studio-v2/workers/voice-cast/**", "aesyr-studio-v2/workers/sfx/**", ".github/workflows/voice-workers.yml"]
 
 permissions:
   contents: read
@@ -20,11 +20,12 @@ jobs:
         include:
           - { folder: voice, image: frontyr-voice-worker }
           - { folder: voice-cast, image: frontyr-voice-cast-worker }
+          - { folder: sfx, image: frontyr-sfx-worker }
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Rebuild only the worker whose folder changed in this push. A first push, or a rewritten branch, builds both.
+      # Rebuild only the worker whose folder changed in this push. A first push, or a rewritten branch, builds them all.
       - name: Did this worker change?
         id: changed
         env:

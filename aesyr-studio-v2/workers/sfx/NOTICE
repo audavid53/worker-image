@@ -1,0 +1,12 @@
+Powered by Stability AI
+
+Stable Audio 3 (small, sound effects), from stabilityai/stable-audio-3-optimized, unmodified:
+"This Stability AI Model is licensed under the Stability AI Community License, Copyright © Stability AI Ltd. All Rights Reserved"
+See STABILITY_LICENSE.md. Commercial use needs a free registration at https://stability.ai/community-license
+and ends at US $1,000,000 of yearly revenue.
+
+T5Gemma text encoder:
+Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms
+See GEMMA_TERMS.md.
+
+The code in sa3/ is from github.com/Stability-AI/stable-audio-3 (MIT, Copyright (c) 2026 Stability AI).
