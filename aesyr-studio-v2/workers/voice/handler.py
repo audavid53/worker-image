@@ -57,7 +57,6 @@ def engine(name):
     if name in _engines:
         return _engines[name]
     from chatterbox import mtl_tts
-    from chatterbox.models.t3 import T3
     from chatterbox.models.t3.modules.t3_config import T3Config
     from safetensors.torch import load_file
 
@@ -66,6 +65,8 @@ def engine(name):
         if tts.watermarker is None:
             raise RuntimeError("The watermarker is missing.")
     else:
+        from chatterbox.models.t3.t3_aligned import T3  # see keep_aligned.sh
+
         base = engine("base")
         mtl_tts.SUPPORTED_LANGUAGES.update(NAIJA)
         t3 = T3(T3Config.multilingual())
@@ -158,12 +159,32 @@ def use_voice(tts, name, job, folder):
     tts.conds = _voices[key]
 
 
+def longest(text):
+    """More seconds than anybody needs for these words. Beyond it, the model has started talking on its own."""
+    return 3.0 + 0.17 * len(text)
+
+
+def speak_part(tts, part, language, **settings):
+    best = None
+    for _ in range(3):
+        wav = tts.generate(part, language_id=language, repetition_penalty=2.0 if language in NAIJA else 1.2, **settings)
+        for layer in tts.t3.tfmr.layers:  # t3_aligned listens to the attention of each line and never stops
+            hooks = layer.self_attn._forward_hooks
+            for key in [k for k, hook in hooks.items() if getattr(hook, "__name__", "") == "attention_forward_hook"]:
+                del hooks[key]
+        audio = wav.squeeze(0).cpu().numpy().astype(np.float32)
+        if best is None or len(audio) < len(best):
+            best = audio
+        if len(best) / tts.sr <= longest(part):
+            break
+    return best
+
+
 def speak(tts, parts, language, emotion, steadiness, variation):
     gap = np.zeros(int(0.18 * tts.sr), dtype=np.float32)
     out = []
     for part in parts:
-        wav = tts.generate(part, language_id=language, exaggeration=emotion, cfg_weight=steadiness, temperature=variation)
-        out += [wav.squeeze(0).cpu().numpy().astype(np.float32), gap]
+        out += [speak_part(tts, part, language, exaggeration=emotion, cfg_weight=steadiness, temperature=variation), gap]
     return np.concatenate(out[:-1])
 
 
@@ -220,7 +241,7 @@ def handler(event):
 
 def smoke():
     """Speak a line in the built-in voice, clone that recording, and speak with the Nigerian model."""
-    first = handler({"input": {"text": "This is a short test of the voice worker, and it should last a little more than five seconds in all.", "seed": 1}})
+    first = handler({"input": {"text": "This is a short test of the voice worker, and it needs to go on for a little more than five seconds, so that the recording can be copied afterwards.", "seed": 1}})
     print(json.dumps({k: v if k == "error" else [{**t, "mp3_b64": len(t["mp3_b64"])} for t in v] for k, v in first.items()}))
     clip = first["takes"][0]
     assert clip["seconds"] > 3
@@ -230,7 +251,7 @@ def smoke():
         if clip["seconds"] >= MIN_REF + 0.3:
             job["ref_b64"] = ref
         second = handler({"input": job})
-        assert second.get("takes") and second["takes"][0]["seconds"] > 0.5, second
+        assert second.get("takes") and 0.5 < second["takes"][0]["seconds"] <= longest(text), second
         print(language, second["takes"][0]["seconds"], "cloned" if "ref_b64" in job else "built-in voice")
     assert "error" in handler({"input": {"text": "..."}})
     print("smoke ok")

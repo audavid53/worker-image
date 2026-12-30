@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Creates or updates the frontyr-voice endpoint on RunPod (REST v2). Other endpoints are never touched.
+
+    RUNPOD_API_KEY=... python3 scripts/deploy-voice.py ghcr.io/<owner>/frontyr-voice-worker:<commit>
+
+Prints the endpoint id to set as RUNPOD_VOICE_ENDPOINT_ID in Frontyr.
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+API = "https://api.runpod.io/v2"
+NAME = "frontyr-voice"
+
+
+def call(method, path, body=None):
+    request = urllib.request.Request(
+        API + path,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"authorization": f"Bearer {os.environ['RUNPOD_API_KEY']}", "content-type": "application/json", "user-agent": "frontyr-deploy"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as problem:
+        raise SystemExit(f"{method} {path}: HTTP {problem.code} {problem.read().decode()[:600]}") from None
+
+
+POOLS = ["AMPERE_16", "AMPERE_24"]
+image = sys.argv[1]
+# torch 2.6 (CUDA 12.4) has no kernels for Blackwell cards, so they are left out of the pools.
+gpus = call("GET", "/catalog/gpus")
+blackwell = [g["id"] for g in gpus.get("gpus", []) if g.get("pool") in POOLS and any(w in g["id"] for w in ("Blackwell", "RTX 50", "B200", "B300"))]
+settings = {
+    "image": image,
+    "disk": 30,
+    "gpu": {"pools": POOLS, "count": 1, "minCudaVersion": "12.4", **({"excludedTypes": blackwell} if blackwell else {})},
+    "workers": {"min": 0, "max": 2, "idleTimeout": 5},
+    "scaling": {"type": "QUEUE_DELAY", "queueDelay": 4},
+    "flashboot": "FLASHBOOT",
+    "timeout": 5 * 60 * 1000,
+}
+existing = next((e for e in call("GET", "/serverless")["endpoints"] if e["name"] == NAME), None)
+if existing:
+    endpoint = call("PATCH", f"/serverless/{existing['id']}", settings)
+else:
+    endpoint = call("POST", "/serverless", {"name": NAME, "type": "QUEUE", **settings})
+print(("updated" if existing else "created"), json.dumps({k: endpoint.get(k) for k in ("id", "image", "workers", "gpu")}))
+print(f"RUNPOD_VOICE_ENDPOINT_ID={endpoint['id']}")

@@ -74,3 +74,11 @@ Requests are data checked by `shared/motion.ts`, then checked again by each work
   ```bash
   ALLOW_HTTP_INPUTS=1 BLENDER_BIN=<blender> python -c "import handler; print(handler.run_job({...}, '/tmp/x'))"
   ```
+
+## Frontyr voice worker (`workers/voice`)
+
+- **What it does.** Speaks a line in a cloned voice with Chatterbox Multilingual V3 (MIT), or with `PlotweaverAI/naija-tts` (MIT) when the language is `ha`, `ig`, `yo` or `en-ng`. The job format is at the top of `handler.py`.
+- **Image.** `.github/workflows/voice-workers.yml` builds `ghcr.io/<owner>/frontyr-voice-worker:<commit>` on a push to any branch. The build speaks and clones a line on the CPU first, so an image that cannot speak is never published. It never touches the motion workers.
+- **Endpoint.** `python3 scripts/deploy-voice.py <image>` creates or updates `frontyr-voice` with the same idle settings as `aesyr-unimate`: 0 workers when idle, 5 s idle timeout, FlashBoot, 16 GB cards first.
+- **Privacy.** Reference clips live in the job's temporary folder. Only the last eight prepared voices stay in memory, until the worker stops.
+- Every line carries Resemble's inaudible Perth watermark.
